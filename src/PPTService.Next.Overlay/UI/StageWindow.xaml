@@ -1,0 +1,13 @@
+<ui:OverlayWindowBase x:Class="PPTService.Next.Overlay.UI.StageWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:PPTService.Next.Overlay.UI"
+        Title="演示" Width="900" Height="600" ShowActivated="False">
+    <!-- alpha=1 而不是全透明：否则分层窗口的透明区域会把鼠标直接穿透给 PowerPoint，
+         导致覆盖层上的画笔收不到输入。视觉上看不出来。 -->
+    <Grid Background="#01000000" Cursor="Arrow">
+        <ContentControl x:Name="Host" Focusable="True"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch" />
+    </Grid>
+</ui:OverlayWindowBase>

@@ -1,0 +1,1262 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Ink;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using PPTService.Next.Overlay.Services;
+using Microsoft.Win32;
+using ShapePath = System.Windows.Shapes.Path;
+
+namespace PPTService.Next.Overlay.UI
+{
+    public partial class InkOverlayWindow : OverlayWindowBase
+    {
+        private enum ToolMode { Pen, Highlighter, Eraser }
+
+        private readonly PowerPointSession _session;
+        private readonly AppSettings _settings;
+        private readonly Stack<StrokeCollection> _undo = new Stack<StrokeCollection>();
+        private readonly Stack<StrokeCollection> _redo = new Stack<StrokeCollection>();
+        private int _index;
+        private bool _restoring;
+        private bool _loading;
+        private bool _hasLoaded;
+        private ToolMode _mode = ToolMode.Pen;
+        private StrokeCollection _last;
+        private StrokeCollection _attached;
+        private bool _whiteboard;
+        private bool _handMode;
+        private bool _updatingWidth;
+        private List<PerfectFreehand.InputPoint> _activePoints;
+        private ShapePath _activePath;
+        private readonly Dictionary<Stroke, ShapePath> _inkPaths = new Dictionary<Stroke, ShapePath>();
+        private bool _erasing;
+        private Point _lastPoint;
+        private bool _drawing;
+        private bool _samplingFrames;
+        private bool _historyPushed;
+        private Point _lastErasePoint;
+        private bool _touchEraser;
+        private double _touchEraserSize;
+        private readonly HashSet<int> _eraserTouches = new HashSet<int>();
+        private readonly HashSet<int> _activeTouches = new HashSet<int>();
+        private static readonly double[] EraserSizes = { 12, 22, 36, 52 };
+        private int _pendingSlideIndex;
+        private System.Windows.Threading.DispatcherTimer _reloadTimer;
+        private int _reloadAttempts;
+
+        public event EventHandler CloseRequested;
+
+        public InkOverlayWindow(PowerPointSession session)
+        {
+            InitializeComponent();
+            _session = session;
+            _settings = SettingsStore.Current;
+
+            // 这个窗口本身从不 Show：Content 会被 StageWindow 接管。
+            // 所以关闭 Popup 的鼠标事件必须挂在内容根节点上，挂在 Window 上永远收不到。
+            RootLayer.AddHandler(PreviewMouseDownEvent,
+                new MouseButtonEventHandler(Window_PreviewMouseDown), true);
+            RootLayer.AddHandler(PreviewTouchDownEvent,
+                new EventHandler<TouchEventArgs>(Window_PreviewTouchDown), true);
+            _index = Math.Max(1, session.CurrentIndex);
+
+            // 永远不激活：窗口只作为 Stage 的内容宿主，绝不抢放映窗口的焦点。
+
+            BuildColorPanel();
+            UpdateEraserButton();
+            LoadPage(_index);
+
+            // 画笔大小滑杆同步到已保存的数值。
+            _updatingWidth = true;
+            WidthSlider.Value = Math.Max(WidthSlider.Minimum, Math.Min(WidthSlider.Maximum, _settings.InkWidth));
+            _updatingWidth = false;
+            UpdateWidthText();
+
+            Closed += OnClosed;
+        }
+
+        private void BuildColorPanel()
+        {
+            foreach (string hex in Palette.Colors)
+            {
+                var color = AppSettings.ParseColor(hex, Colors.Red);
+                var button = new Button
+                {
+                    Style = (Style)FindResource("SwatchButton"),
+                    Background = new SolidColorBrush(color),
+                    Tag = hex,
+                    ToolTip = hex
+                };
+                button.Click += (s, e) =>
+                {
+                    string value = (string)((Button)s).Tag;
+                    _settings.InkColorHex = value;
+                    SettingsStore.Save();
+                    ApplyMode(_mode);
+                };
+                ColorPanel.Children.Add(button);
+            }
+        }
+
+        private void LoadPage(int oneBasedIndex)
+        {
+            if (_loading) return;
+            if (_reloadTimer != null) _reloadTimer.Stop();
+            _loading = true;
+            try
+            {
+                if (_hasLoaded) SaveCurrentPage();
+
+                _index = Math.Max(1, Math.Min(oneBasedIndex, Math.Max(1, _session.SlideCount)));
+                string file = PageFile(_index);
+                var strokes = InkStore.LoadStrokes(file);
+
+                _restoring = true;
+                Ink.Strokes = strokes;
+                AttachStrokeEvents(strokes);
+                _restoring = false;
+                RefreshInkLayer();
+                _last = Ink.Strokes.Clone();
+                _hasLoaded = true;
+
+                _undo.Clear();
+                _redo.Clear();
+                UpdatePageText();
+                BoardLayer.Visibility = _whiteboard ? Visibility.Visible : Visibility.Collapsed;
+                BtnBoard.IsChecked = _whiteboard;
+                if (_whiteboard)
+                {
+                    SlideImage.Source = null;
+                    SlideRoot.Background = Brushes.White;
+                }
+                else
+                {
+                    // 不再截取幻灯片做底图：保持窗口透明，让 PowerPoint 自己渲染动画和步骤。
+                    SlideImage.Source = null;
+                    SlideRoot.Background = Brushes.Transparent;
+                }
+
+                if (_handMode)
+                {
+                    Ink.EditingMode = InkCanvasEditingMode.None;
+                    BtnHand.IsChecked = true;
+                    SlideRoot.Cursor = Cursors.Arrow;
+                }
+                else
+                {
+                    ApplyMode(_mode);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("加载批注页失败", ex);
+            }
+            finally
+            {
+                _loading = false;
+
+                // 加载期间 PowerPoint 又翻了一页：把最后一次目标补上，避免“第一次点击丢失”。
+                if (_pendingSlideIndex > 0)
+                {
+                    int pending = _pendingSlideIndex;
+                    _pendingSlideIndex = 0;
+                    if (pending != _index)
+                    {
+                        Dispatcher.BeginInvoke(new Action(() => HandleSlideChanged(pending)),
+                            System.Windows.Threading.DispatcherPriority.Background);
+                    }
+                }
+            }
+        }
+
+        private void LoadBackground(int oneBasedIndex)
+        {
+            SlideImage.Source = null;
+            SlideRoot.Background = Brushes.White;
+            try
+            {
+                string path = Path.Combine(AppPaths.Temp, "ink-" + Guid.NewGuid().ToString("N") + ".png");
+                _session.ExportSlide(oneBasedIndex, path, 1600, 900);
+                var bitmap = InkStore.LoadBitmap(path);
+                SlideImage.Source = bitmap;
+                try { File.Delete(path); } catch { }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("截取幻灯片作为批注底图失败", ex);
+            }
+        }
+
+        private string PageFile(int oneBasedIndex)
+        {
+            string prefix = _whiteboard ? "board-" : "slide-";
+            return Path.Combine(AppPaths.AnnotationDir(_session.DeckKey), prefix + oneBasedIndex + ".isf");
+        }
+
+        public void SetWhiteboard(bool whiteboard)
+        {
+            if (_whiteboard == whiteboard) return;
+            if (_hasLoaded) SaveCurrentPage();
+            _whiteboard = whiteboard;
+            _hasLoaded = false;
+            LoadPage(_index);
+        }
+
+        private void Board_Click(object sender, RoutedEventArgs e)
+        {
+            SetWhiteboard(BtnBoard.IsChecked == true);
+        }
+
+        private void AttachStrokeEvents(StrokeCollection collection)
+        {
+            if (_attached != null) _attached.StrokesChanged -= OnStrokesChanged;
+            _attached = collection;
+            if (_attached != null) _attached.StrokesChanged += OnStrokesChanged;
+        }
+
+        private void SaveCurrentPage()
+        {
+            try
+            {
+                if (!_hasLoaded || _session == null || string.IsNullOrEmpty(_session.DeckKey) || _index <= 0) return;
+                InkStore.SaveStrokes(Ink.Strokes, PageFile(_index));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("保存批注失败", ex);
+            }
+        }
+
+        private void PushHistory()
+        {
+            if (_last != null) _undo.Push(_last);
+            if (_undo.Count > 40)
+            {
+                var keep = _undo.ToArray();
+                _undo.Clear();
+                for (int i = Math.Min(keep.Length, 40) - 1; i >= 0; i--)
+                    _undo.Push(keep[i]);
+            }
+            _redo.Clear();
+        }
+
+        private void OnStrokesChanged(object sender, StrokeCollectionChangedEventArgs e)
+        {
+            if (_restoring || _loading || _drawing || _erasing || _touchEraser) return;
+            try
+            {
+                PushHistory();
+                _last = Ink.Strokes.Clone();
+                RefreshInkLayer();
+                SaveCurrentPage();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("记录批注历史失败", ex);
+            }
+        }
+
+        private void ApplyMode(ToolMode mode)
+        {
+            _mode = mode;
+            _handMode = false;
+            BtnHand.IsChecked = false;
+            BtnPen.IsChecked = mode == ToolMode.Pen;
+            BtnHighlighter.IsChecked = mode == ToolMode.Highlighter;
+            BtnEraser.IsChecked = mode == ToolMode.Eraser;
+
+            if (mode == ToolMode.Eraser)
+            {
+                // 自己处理鼠标输入，避免 InkCanvas 在透明/缩放下收不到笔。
+                Ink.EditingMode = InkCanvasEditingMode.None;
+                SlideRoot.Cursor = Cursors.Cross;
+                return;
+            }
+
+            HideEraserRing();
+
+            Color baseColor = _settings.InkColor;
+            var attributes = new DrawingAttributes
+            {
+                // InkCanvas 只存数据；可见轮廓由 InkLayer 用 perfect-freehand 填充。
+                Color = Color.FromArgb(0, baseColor.R, baseColor.G, baseColor.B),
+                Width = mode == ToolMode.Highlighter ? _settings.HighlighterWidth : _settings.InkWidth,
+                Height = mode == ToolMode.Highlighter ? _settings.HighlighterWidth : _settings.InkWidth,
+                FitToCurve = false,
+                IgnorePressure = true,
+                IsHighlighter = mode == ToolMode.Highlighter
+            };
+            Ink.DefaultDrawingAttributes = attributes;
+            Ink.EditingMode = InkCanvasEditingMode.None;
+            SlideRoot.Cursor = Cursors.Pen;
+        }
+
+        private void Pen_Click(object sender, RoutedEventArgs e) { ApplyMode(ToolMode.Pen); }
+        private void Highlighter_Click(object sender, RoutedEventArgs e) { ApplyMode(ToolMode.Highlighter); }
+        private void Eraser_Click(object sender, RoutedEventArgs e) { ApplyMode(ToolMode.Eraser); }
+
+        private void Hand_Click(object sender, RoutedEventArgs e)
+        {
+            _handMode = BtnHand.IsChecked == true;
+            if (_handMode)
+            {
+                Ink.EditingMode = InkCanvasEditingMode.None;
+                SlideRoot.Cursor = Cursors.Arrow;
+                BtnPen.IsChecked = false;
+                BtnHighlighter.IsChecked = false;
+                BtnEraser.IsChecked = false;
+            }
+            else
+            {
+                ApplyMode(_mode);
+            }
+        }
+
+        // 直接用鼠标构造 Stroke：透明覆盖层 + Viewbox 缩放下比 InkCanvas 自带输入可靠。
+        private void Surface_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            // 这一下如果只是用来收起粗细弹层，就不落笔。
+            if (_skipSurfaceDown)
+            {
+                _skipSurfaceDown = false;
+                if (_skipSurfaceTimer != null) _skipSurfaceTimer.Stop();
+                e.Handled = true;
+                return;
+            }
+
+            // 触控橡皮手势期间忽略鼠标（第一根手指提升出的鼠标事件），全部走触摸擦除。
+            if (_touchEraser)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (_handMode)
+            {
+                e.Handled = true;
+                _session.Next();
+                return;
+            }
+
+            Point p = e.GetPosition(Ink);
+            _lastPoint = p;
+
+            if (_mode == ToolMode.Eraser)
+            {
+                _erasing = true;
+                _historyPushed = false;
+                _lastErasePoint = p;
+                ShowEraserRing(p);
+                EraseAt(p);
+                SlideRoot.CaptureMouse();
+                e.Handled = true;
+                return;
+            }
+
+            // perfect-freehand：实时把轨迹点转成一圈轮廓，由 InkLayer 填充。
+            _drawing = true;
+            _historyPushed = false;
+            _activePoints = new List<PerfectFreehand.InputPoint>
+            {
+                new PerfectFreehand.InputPoint(p.X, p.Y, 0.5)
+            };
+            StartFrameSampling();
+
+            Color baseColor = _settings.InkColor;
+            Color inkColor = _mode == ToolMode.Highlighter
+                ? Color.FromArgb(0x88, baseColor.R, baseColor.G, baseColor.B)
+                : baseColor;
+            _activePath = new ShapePath
+            {
+                Fill = new SolidColorBrush(inkColor),
+                IsHitTestVisible = false
+            };
+            InkLayer.Children.Add(_activePath);
+            UpdateActivePath(false);
+
+            SlideRoot.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void Surface_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (_touchEraser) return;
+            if (!_drawing && !_erasing) return;
+
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                FinishStroke();
+                return;
+            }
+
+            Point p = e.GetPosition(Ink);
+            // 小幅抖动直接忽略；阈值不宜过大，否则慢写时笔迹会显得断续。
+            if (Math.Abs(p.X - _lastPoint.X) < 0.4 && Math.Abs(p.Y - _lastPoint.Y) < 0.4)
+                return;
+            _lastPoint = p;
+
+            if (_erasing)
+            {
+                if (_mode == ToolMode.Eraser) ShowEraserRing(p);
+                // 不需要每个像素都做命中检测，走一小段查一次，滑动更顺滑。
+                if ((p - _lastErasePoint).Length >= 5)
+                {
+                    _lastErasePoint = p;
+                    EraseAt(p);
+                }
+                return;
+            }
+
+            if (_activePoints != null)
+                AddActivePoint(p);
+        }
+
+        /// <summary>
+        /// 追加一个轨迹采样点；重复位置直接忽略，避免生成零长度线段。
+        /// </summary>
+        private void AddActivePoint(Point p)
+        {
+            if (_activePoints == null) return;
+            if (_activePoints.Count > 0)
+            {
+                PerfectFreehand.InputPoint last = _activePoints[_activePoints.Count - 1];
+                if (Math.Abs(p.X - last.X) < 0.25 && Math.Abs(p.Y - last.Y) < 0.25) return;
+            }
+
+            _activePoints.Add(new PerfectFreehand.InputPoint(p.X, p.Y, 0.5));
+            UpdateActivePath(false);
+        }
+
+        /// <summary>
+        /// Windows 会把高速移动的 MouseMove 合并掉，快速写逗号时点会太少。
+        /// 落笔期间每帧再补采一次鼠标位置，相当于把采样率提到刷新率。
+        /// </summary>
+        private void StartFrameSampling()
+        {
+            if (_samplingFrames) return;
+            _samplingFrames = true;
+            CompositionTarget.Rendering += OnSamplingFrame;
+        }
+
+        private void StopFrameSampling()
+        {
+            if (!_samplingFrames) return;
+            _samplingFrames = false;
+            CompositionTarget.Rendering -= OnSamplingFrame;
+        }
+
+        private void OnSamplingFrame(object sender, EventArgs e)
+        {
+            if (!_drawing || _activePoints == null || _touchEraser) return;
+            if (_mode == ToolMode.Eraser) return;
+            AddActivePoint(Mouse.GetPosition(Ink));
+        }
+
+        private void Surface_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_touchEraser) return;
+
+            // 抬起位置也要算一个采样点：极快的一笔可能只有 Down/Up 两个点。
+            if (_drawing) AddActivePoint(e.GetPosition(Ink));
+
+            FinishStroke();
+            e.Handled = true;
+        }
+
+        private void Surface_MouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            // 白板 / 书写中 / 擦除中 / 防误触 / 触控橡皮期间不响应滚轮；
+            // 画笔和橡皮擦模式下滚轮也不翻页，避免批注时误触翻页（翻页用两侧按钮）。
+            if (_whiteboard || _drawing || _erasing || _touchEraser
+                || SettingsStore.Current.GuardEnabled
+                || _mode == ToolMode.Pen || _mode == ToolMode.Eraser)
+                return;
+            try
+            {
+                if (e.Delta < 0) _session.Next();
+                else _session.Previous();
+            }
+            catch { }
+            e.Handled = true;
+        }
+
+        private void Surface_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            FinishStroke();
+        }
+
+        private void FinishStroke()
+        {
+            StopFrameSampling();
+
+            if (_drawing)
+            {
+                UpdateActivePath(true);
+                List<PerfectFreehand.InputPoint> points = _activePoints;
+                ShapePath path = _activePath;
+                _activePoints = null;
+                _activePath = null;
+                _drawing = false;
+
+                // 单击不落点，避免误触留下一个圆点。
+                if (points != null && points.Count > 1 && path != null)
+                {
+                    DrawingAttributes attributes = Ink.DefaultDrawingAttributes.Clone();
+                    var stylusPoints = new StylusPointCollection();
+                    foreach (PerfectFreehand.InputPoint p in points)
+                        stylusPoints.Add(new StylusPoint(p.X, p.Y, 0.5f));
+
+                    var stroke = new Stroke(stylusPoints, attributes);
+                    _restoring = true;
+                    try { Ink.Strokes.Add(stroke); }
+                    finally { _restoring = false; }
+
+                    _inkPaths[stroke] = path;
+                    PushHistory();
+                    _last = Ink.Strokes.Clone();
+                    SaveCurrentPage();
+                }
+                else if (path != null)
+                {
+                    InkLayer.Children.Remove(path);
+                }
+            }
+            else if (_erasing)
+            {
+                _last = Ink.Strokes.Clone();
+                SaveCurrentPage();
+            }
+
+            _erasing = false;
+            if (SlideRoot.IsMouseCaptured) SlideRoot.ReleaseMouseCapture();
+        }
+
+        private void RefreshInkLayer()
+        {
+            InkLayer.Children.Clear();
+            _inkPaths.Clear();
+            _activePath = null;
+            _activePoints = null;
+
+            foreach (Stroke stroke in Ink.Strokes)
+                AddInkPath(stroke);
+        }
+
+        private void AddInkPath(Stroke stroke)
+        {
+            if (stroke == null || _inkPaths.ContainsKey(stroke)) return;
+            ShapePath path = CreateInkPath(stroke);
+            _inkPaths[stroke] = path;
+            InkLayer.Children.Add(path);
+        }
+
+        private void RemoveInkPath(Stroke stroke)
+        {
+            ShapePath path;
+            if (stroke == null || !_inkPaths.TryGetValue(stroke, out path)) return;
+            InkLayer.Children.Remove(path);
+            _inkPaths.Remove(stroke);
+        }
+
+        private static ShapePath CreateInkPath(Stroke stroke)
+        {
+            DrawingAttributes attributes = stroke.DrawingAttributes;
+            Color c = attributes.Color;
+            Color color = attributes.IsHighlighter
+                ? Color.FromArgb(0x88, c.R, c.G, c.B)
+                : Color.FromRgb(c.R, c.G, c.B);
+
+            var path = new ShapePath
+            {
+                Fill = new SolidColorBrush(color),
+                IsHitTestVisible = false
+            };
+
+            var points = new List<PerfectFreehand.InputPoint>();
+            foreach (StylusPoint p in stroke.StylusPoints)
+                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, p.PressureFactor));
+
+            PerfectFreehand.Options options =
+                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true);
+            path.Data = BuildOutlineGeometry(PerfectFreehand.GetStroke(points, options));
+            return path;
+        }
+
+        private void UpdateActivePath(bool last)
+        {
+            if (_activePath == null || _activePoints == null) return;
+
+            bool highlighter = _mode == ToolMode.Highlighter;
+            double width = highlighter ? _settings.HighlighterWidth : _settings.InkWidth;
+            PerfectFreehand.Options options = InkStrokeStyle.Create(width, highlighter, last);
+            _activePath.Data = BuildOutlineGeometry(PerfectFreehand.GetStroke(_activePoints, options));
+        }
+
+        private static Geometry BuildOutlineGeometry(List<Point> outline)
+        {
+            if (outline == null || outline.Count < 2) return null;
+
+            var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
+            using (StreamGeometryContext context = geometry.Open())
+            {
+                context.BeginFigure(outline[0], true, true);
+                for (int i = 1; i < outline.Count; i++)
+                    context.LineTo(outline[i], true, false);
+            }
+            geometry.Freeze();
+            return geometry;
+        }
+
+        private void EraseAt(Point p)
+        {
+            EraseAt(p, Math.Max(8, Math.Min(80, _settings.EraserSize)));
+        }
+
+        private void EraseAt(Point p, double size)
+        {
+            size = Math.Max(8, Math.Min(160, size));
+            Rect area = new Rect(p.X - size / 2, p.Y - size / 2, size, size);
+
+            // 圆形套索：只擦掉橡皮正下方的一段，笔画其余部分保留，而不是整笔删除。
+            double radius = size / 2.0;
+            var lasso = new List<Point>(32);
+            for (int i = 0; i < 32; i++)
+            {
+                double a = Math.PI * 2 * i / 32;
+                lasso.Add(new Point(p.X + Math.Cos(a) * radius, p.Y + Math.Sin(a) * radius));
+            }
+
+            StrokeCollection remove = null;
+            StrokeCollection add = null;
+
+            foreach (Stroke stroke in Ink.Strokes)
+            {
+                if (!stroke.GetBounds().IntersectsWith(area)) continue;
+                if (!stroke.HitTest(p, size)) continue;
+
+                if (remove == null) remove = new StrokeCollection();
+                remove.Add(stroke);
+
+                foreach (Stroke fragment in stroke.GetEraseResult(lasso))
+                {
+                    if (fragment.StylusPoints.Count >= 2)
+                    {
+                        if (add == null) add = new StrokeCollection();
+                        add.Add(fragment);
+                    }
+                }
+            }
+
+            if (remove == null) return;
+
+            // 一整段擦除只记一次历史，避免每个笔画移除都触发全量克隆 + 存盘。
+            if (!_historyPushed)
+            {
+                PushHistory();
+                _historyPushed = true;
+            }
+
+            foreach (Stroke stroke in remove) RemoveInkPath(stroke);
+            Ink.Strokes.Remove(remove);
+            if (add != null)
+            {
+                Ink.Strokes.Add(add);
+                foreach (Stroke stroke in add) AddInkPath(stroke);
+            }
+        }
+
+        private void EraserSize_Click(object sender, RoutedEventArgs e)
+        {
+            int index = Array.IndexOf(EraserSizes, _settings.EraserSize);
+            if (index < 0) index = 1;
+            _settings.EraserSize = EraserSizes[(index + 1) % EraserSizes.Length];
+            SettingsStore.Save();
+            UpdateEraserButton();
+            if (_mode == ToolMode.Eraser) ShowEraserRing(_lastPoint);
+        }
+
+        private void UpdateEraserButton()
+        {
+            double size = Math.Max(8, Math.Min(80, _settings.EraserSize));
+            double dot = 6 + (size - EraserSizes[0]) * (10.0 / (EraserSizes[EraserSizes.Length - 1] - EraserSizes[0]));
+            dot = Math.Max(6, Math.Min(16, dot));
+            EraserDot.Width = dot;
+            EraserDot.Height = dot;
+            BtnEraserSize.ToolTip = "橡皮大小：" + ((int)size) + "（点击切换）";
+        }
+
+        private void ShowEraserRing(Point p)
+        {
+            ShowEraserRing(p, Math.Max(8, Math.Min(80, _settings.EraserSize)));
+        }
+
+        private void ShowEraserRing(Point p, double size)
+        {
+            size = Math.Max(8, Math.Min(160, size));
+            EraserRing.Width = size;
+            EraserRing.Height = size;
+            EraserRingShadow.Width = size;
+            EraserRingShadow.Height = size;
+
+            double left = p.X - size / 2;
+            double top = p.Y - size / 2;
+            Canvas.SetLeft(EraserRing, left);
+            Canvas.SetTop(EraserRing, top);
+            Canvas.SetLeft(EraserRingShadow, left);
+            Canvas.SetTop(EraserRingShadow, top);
+
+            EraserRing.Visibility = Visibility.Visible;
+            EraserRingShadow.Visibility = Visibility.Visible;
+        }
+
+        private void HideEraserRing()
+        {
+            EraserRing.Visibility = Visibility.Collapsed;
+            EraserRingShadow.Visibility = Visibility.Collapsed;
+        }
+
+        private void Surface_MouseLeave(object sender, MouseEventArgs e)
+        {
+            HideEraserRing();
+        }
+
+        // 触控橡皮：三指（或压掌）自动进入橡皮擦，避免双指误触；
+        // 只要还有手指按着就一直保持橡皮，全部松手后才回到笔画。
+        private void EnterTouchEraser()
+        {
+            // 提交第一根手指正在画的笔画（不触发点击翻页）。
+            FinishStroke();
+
+            _touchEraser = true;
+            _erasing = true;
+            _historyPushed = false;
+        }
+
+        // 接触面积 → 橡皮直径：手指/proximity 小面积得到小橡皮，压掌得到大橡皮。
+        private double TouchEraserSize(TouchEventArgs e)
+        {
+            Rect contact = e.GetTouchPoint(this).Bounds;
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            if (scale <= 0) scale = 1;
+            double extent = Math.Max(contact.Width, contact.Height) / scale;
+            return Math.Max(18, Math.Min(140, extent * 1.9));
+        }
+
+        private void Surface_TouchDown(object sender, TouchEventArgs e)
+        {
+            _activeTouches.Add(e.TouchDevice.Id);
+
+            double size = TouchEraserSize(e);
+
+            // 已在橡皮手势中：新落下的手指也加入擦除。
+            if (_touchEraser)
+            {
+                _eraserTouches.Add(e.TouchDevice.Id);
+                e.Handled = true;
+                try { SlideRoot.CaptureTouch(e.TouchDevice); } catch { }
+
+                Point p = e.GetTouchPoint(Ink).Position;
+                _lastPoint = p;
+                _lastErasePoint = p;
+                _touchEraserSize = size;
+                EraseAt(p, size);
+                ShowEraserRing(p, size);
+                return;
+            }
+
+            // 触发条件：同时按下三个手指；或者单指接触面积很大（压掌）。
+            Rect contact = e.GetTouchPoint(this).Bounds;
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            if (scale <= 0) scale = 1;
+            double extent = Math.Max(contact.Width, contact.Height) / scale;
+
+            bool threeFingers = _activeTouches.Count >= 3;
+            bool palm = extent >= 55;
+            if (!threeFingers && !palm)
+            {
+                // 单指/双指：交回 WPF，不进入橡皮，避免双指误触。
+                return;
+            }
+
+            Log.Info("进入触控橡皮（" + (threeFingers ? "三指" : "压掌 " + ((int)extent) + " DIP")
+                     + "，橡皮 " + ((int)size) + "）");
+            EnterTouchEraser();
+
+            _eraserTouches.Add(e.TouchDevice.Id);
+            e.Handled = true;
+            try { SlideRoot.CaptureTouch(e.TouchDevice); } catch { }
+
+            Point p2 = e.GetTouchPoint(Ink).Position;
+            _lastPoint = p2;
+            _lastErasePoint = p2;
+            _touchEraserSize = size;
+            EraseAt(p2, size);
+            ShowEraserRing(p2, size);
+        }
+
+        private void Surface_TouchMove(object sender, TouchEventArgs e)
+        {
+            if (!_touchEraser) return;
+
+            // 手势开始时已经在屏幕上的手指（先落下的那一指）也纳入擦除。
+            if (!_eraserTouches.Contains(e.TouchDevice.Id))
+            {
+                _eraserTouches.Add(e.TouchDevice.Id);
+                try { SlideRoot.CaptureTouch(e.TouchDevice); } catch { }
+            }
+
+            e.Handled = true;
+            double size = TouchEraserSize(e);
+            Point p = e.GetTouchPoint(Ink).Position;
+            _lastPoint = p;
+            _touchEraserSize = size;
+            ShowEraserRing(p, size);
+
+            // 沿移动轨迹补点擦除，快速滑动也不会漏掉笔画。
+            double step = Math.Max(4, size / 5);
+            double dist = (p - _lastErasePoint).Length;
+            if (dist >= step)
+            {
+                int count = (int)(dist / step);
+                for (int i = 1; i <= count; i++)
+                {
+                    double t = (double)i * step / dist;
+                    var q = new Point(
+                        _lastErasePoint.X + (p.X - _lastErasePoint.X) * t,
+                        _lastErasePoint.Y + (p.Y - _lastErasePoint.Y) * t);
+                    EraseAt(q, size);
+                }
+                _lastErasePoint = p;
+            }
+        }
+
+        private void Surface_TouchUp(object sender, TouchEventArgs e)
+        {
+            _activeTouches.Remove(e.TouchDevice.Id);
+            if (!_touchEraser) return;
+
+            _eraserTouches.Remove(e.TouchDevice.Id);
+            e.Handled = true;
+            try
+            {
+                if (e.TouchDevice.Captured == SlideRoot)
+                    SlideRoot.ReleaseTouchCapture(e.TouchDevice);
+            }
+            catch { }
+
+            // 全部手指松开才算结束：结束前一直是橡皮，不会中途回到笔画。
+            if (_activeTouches.Count == 0)
+            {
+                _touchEraser = false;
+                _erasing = false;
+                _eraserTouches.Clear();
+                _last = Ink.Strokes.Clone();
+                SaveCurrentPage();
+                HideEraserRing();
+                Log.Info("触控橡皮结束，回到笔画");
+            }
+        }
+
+        private void Width_Click(object sender, RoutedEventArgs e)
+        {
+            var button = sender as Button;
+            if (button == null) return;
+            double width;
+            if (!double.TryParse(button.Tag as string, out width)) return;
+            _settings.InkWidth = width;
+
+            _updatingWidth = true;
+            WidthSlider.Value = width;
+            _updatingWidth = false;
+            UpdateWidthText();
+
+            SettingsStore.Save();
+            if (_mode != ToolMode.Highlighter) ApplyMode(ToolMode.Pen);
+        }
+
+        private void WidthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_settings == null || _updatingWidth) return;
+
+            double width = Math.Round(e.NewValue);
+            if (Math.Abs(width - _settings.InkWidth) < 0.5) return;
+
+            _settings.InkWidth = width;
+            UpdateWidthText();
+            SettingsStore.Save();
+
+            // 只更新画笔；当前是荧光笔/橡皮时不改变工具。
+            if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
+        }
+
+        private bool _widthMousePending;
+        private bool _widthPopupClosedByClick;
+        private bool _skipSurfaceDown;
+        private DispatcherTimer _skipSurfaceTimer;
+
+        /// <summary>
+        /// 点击批注区域收起粗细弹层时，不要把这一下同时当成落笔（否则会多一个墨点）。
+        /// </summary>
+        private void SuppressSurfaceDown()
+        {
+            _skipSurfaceDown = true;
+            if (_skipSurfaceTimer != null) _skipSurfaceTimer.Stop();
+            _skipSurfaceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _skipSurfaceTimer.Tick += (s, e) =>
+            {
+                _skipSurfaceTimer.Stop();
+                _skipSurfaceDown = false;
+            };
+            _skipSurfaceTimer.Start();
+        }
+
+        private void WidthPreset_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            // ClickCount 在 MouseDown 上最可靠；MouseUp 上不一定是 2。
+            // 刚刚因为点外面而收起的那一下不能又被当成双击重新打开。
+            _widthMousePending = e.ClickCount >= 2 && !_widthPopupClosedByClick;
+        }
+
+        private void WidthPreset_MouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left || !_widthMousePending) return;
+            _widthMousePending = false;
+            e.Handled = true;
+
+            // 等本次 MouseUp 完全处理完再开，避免 StaysOpen=False 把同一段输入当成“点外面”。
+            Dispatcher.BeginInvoke(new Action(OpenWidthPopup),
+                System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        private DateTime _lastWidthTap = DateTime.MinValue;
+        private bool _widthTouchPending;
+
+        private void WidthPreset_TouchDown(object sender, TouchEventArgs e)
+        {
+            if (_widthPopupClosedByClick)
+            {
+                _lastWidthTap = DateTime.MinValue;
+                _widthTouchPending = false;
+                return;
+            }
+
+            // 触屏上双击预设：手动识别两次点按，兼容不会产生 MouseDoubleClick 的环境。
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastWidthTap).TotalMilliseconds < 450)
+            {
+                _lastWidthTap = DateTime.MinValue;
+                _widthTouchPending = true;
+                e.Handled = true;
+            }
+            else
+            {
+                _lastWidthTap = now;
+                _widthTouchPending = false;
+            }
+        }
+
+        private void WidthPreset_TouchUp(object sender, TouchEventArgs e)
+        {
+            if (!_widthTouchPending) return;
+            _widthTouchPending = false;
+            e.Handled = true;
+            Dispatcher.BeginInvoke(new Action(OpenWidthPopup),
+                System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        private void OpenWidthPopup()
+        {
+            // 此时鼠标/触摸已经抬起，直接打开即可，不会被同一次点击立即关闭。
+            _updatingWidth = true;
+            WidthSlider.Value = Math.Max(WidthSlider.Minimum,
+                Math.Min(WidthSlider.Maximum, _settings.InkWidth));
+            _updatingWidth = false;
+            UpdateWidthText();
+            WidthPopup.IsOpen = true;
+        }
+
+        private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            // 只要在批注界面上按下鼠标就收起；点预设按钮也收起，避免弹层怎么点都关不掉。
+            if (!WidthPopup.IsOpen) return;
+            // Popup 的内容在独立窗口里，但事件仍可能冒泡到这里；点滑杆时不能把弹层关掉。
+            if (IsInsideWidthPopup(e.OriginalSource)) return;
+            if (WidthPopup.Child != null && WidthPopup.Child.IsMouseOver) return;
+
+            WidthPopup.IsOpen = false;
+            _widthMousePending = false;
+            _widthTouchPending = false;
+            _widthPopupClosedByClick = true;
+            Dispatcher.BeginInvoke(new Action(() => _widthPopupClosedByClick = false),
+                System.Windows.Threading.DispatcherPriority.Input);
+
+            // 点在批注区域上只是收弹层，不要再顺手落一个墨点。
+            if (SlideRoot.IsMouseOver) SuppressSurfaceDown();
+        }
+
+        private void Window_PreviewTouchDown(object sender, TouchEventArgs e)
+        {
+            if (!WidthPopup.IsOpen) return;
+            if (IsInsideWidthPopup(e.OriginalSource)) return;
+            if (WidthPopup.Child != null && WidthPopup.Child.IsMouseOver) return;
+
+            WidthPopup.IsOpen = false;
+            _widthMousePending = false;
+            _widthTouchPending = false;
+            _widthPopupClosedByClick = true;
+            Dispatcher.BeginInvoke(new Action(() => _widthPopupClosedByClick = false),
+                System.Windows.Threading.DispatcherPriority.Input);
+
+            // 触屏点批注区域同样只收弹层，不触发落笔。
+            if (SlideRoot.IsMouseOver) SuppressSurfaceDown();
+        }
+
+        /// <summary>
+        /// 判断事件是否来自粗细弹层内部（Popup 内容在独立的可视树里）。
+        /// </summary>
+        private bool IsInsideWidthPopup(object source)
+        {
+            var node = source as DependencyObject;
+            object child = WidthPopup.Child;
+            while (node != null)
+            {
+                if (ReferenceEquals(node, child) || ReferenceEquals(node, WidthPopup)) return true;
+
+                DependencyObject parent = null;
+                try { parent = VisualTreeHelper.GetParent(node); } catch { }
+                if (parent == null) parent = LogicalTreeHelper.GetParent(node);
+                node = parent;
+            }
+            return false;
+        }
+
+        private void UpdateWidthText()
+        {
+            if (WidthText == null) return;
+            WidthText.Text = ((int)Math.Round(_settings.InkWidth)) + " px";
+        }
+
+        private void Undo_Click(object sender, RoutedEventArgs e)
+        {
+            if (_undo.Count == 0) return;
+            _restoring = true;
+            try
+            {
+                _redo.Push(Ink.Strokes.Clone());
+                Ink.Strokes = _undo.Pop();
+                AttachStrokeEvents(Ink.Strokes);
+                RefreshInkLayer();
+                _last = Ink.Strokes.Clone();
+            }
+            finally { _restoring = false; }
+            SaveCurrentPage();
+        }
+
+        private void Redo_Click(object sender, RoutedEventArgs e)
+        {
+            if (_redo.Count == 0) return;
+            _restoring = true;
+            try
+            {
+                _undo.Push(Ink.Strokes.Clone());
+                Ink.Strokes = _redo.Pop();
+                AttachStrokeEvents(Ink.Strokes);
+                RefreshInkLayer();
+                _last = Ink.Strokes.Clone();
+            }
+            finally { _restoring = false; }
+            SaveCurrentPage();
+        }
+
+        private void Clear_Click(object sender, RoutedEventArgs e)
+        {
+            if (Ink.Strokes.Count == 0) return;
+            _undo.Push(Ink.Strokes.Clone());
+            _redo.Clear();
+            _restoring = true;
+            try { Ink.Strokes.Clear(); }
+            finally { _restoring = false; }
+            RefreshInkLayer();
+            _last = Ink.Strokes.Clone();
+            SaveCurrentPage();
+        }
+
+        private void Prev_Click(object sender, RoutedEventArgs e)
+        {
+            _session.Previous();
+            ScheduleReload();
+        }
+
+        private void Next_Click(object sender, RoutedEventArgs e)
+        {
+            _session.Next();
+            ScheduleReload();
+        }
+
+        private void ScheduleReload()
+        {
+            // PowerPoint 的 CurrentShowPosition 有时比 Next()/Previous() 晚一点更新，
+            // 只查一次会漏掉第一下点击。这里用 UI 线程上的 DispatcherTimer 重试；
+            // PowerPoint COM 是 STA，不能丢到后台线程去调。
+            if (_reloadTimer == null)
+            {
+                _reloadTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+                _reloadTimer.Tick += (s, e) =>
+                {
+                    int current = _session.CurrentIndex;
+                    if (current > 0 && current != _index)
+                    {
+                        _reloadTimer.Stop();
+                        if (_loading) _pendingSlideIndex = current;
+                        else LoadPage(current);
+                        return;
+                    }
+
+                    if (++_reloadAttempts >= 12) _reloadTimer.Stop();
+                };
+            }
+
+            _reloadAttempts = 0;
+            _reloadTimer.Stop();
+            _reloadTimer.Start();
+        }
+
+        private void UpdatePageText()
+        {
+            PageText.Text = _index + " / " + _session.SlideCount;
+        }
+
+        public void HandleSlideChanged(int oneBasedIndex)
+        {
+            if (oneBasedIndex <= 0) return;
+            if (_loading)
+            {
+                // 不要丢掉加载期间到达的翻页事件，加载结束后再补加载最后一次目标。
+                _pendingSlideIndex = oneBasedIndex;
+                return;
+            }
+            if (oneBasedIndex != _index) LoadPage(oneBasedIndex);
+        }
+
+        private void Save_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Filter = "PNG 图片|*.png",
+                FileName = "批注-" + SafeName(_session.DeckTitle) + "-" + _index + ".png"
+            };
+            if (dialog.ShowDialog() != true) return;
+
+            BitmapSource background = null;
+            if (!_whiteboard)
+            {
+                try
+                {
+                    string path = Path.Combine(AppPaths.Temp, "export-" + Guid.NewGuid().ToString("N") + ".png");
+                    _session.ExportSlide(_index, path, 1600, 900);
+                    background = InkStore.LoadBitmap(path);
+                    try { File.Delete(path); } catch { }
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("导出批注底图失败", ex);
+                }
+            }
+
+            var image = InkStore.Render(background, Ink.Strokes, 1600, 900, Colors.White);
+            InkStore.SavePng(image, dialog.FileName);
+        }
+
+        private void Close_Click(object sender, RoutedEventArgs e)
+        {
+            var handler = CloseRequested;
+            if (handler != null) handler(this, EventArgs.Empty);
+        }
+
+
+        public void SaveState()
+        {
+            SaveCurrentPage();
+        }
+
+        public void SyncToCurrentSlide()
+        {
+            try
+            {
+                int current = _session.CurrentIndex;
+                if (current > 0 && current != _index) LoadPage(current);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("同步批注页失败", ex);
+            }
+        }
+
+        private void OnClosed(object sender, EventArgs e)
+        {
+            StopFrameSampling();
+            if (_reloadTimer != null) _reloadTimer.Stop();
+            _pendingSlideIndex = 0;
+            if (WidthPopup != null) WidthPopup.IsOpen = false;
+            SaveCurrentPage();
+            try { _session.SetPointer(PointerMode.None); } catch { }
+        }
+
+        public void HandleKey(KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape && WidthPopup.IsOpen)
+            {
+                WidthPopup.IsOpen = false;
+                e.Handled = true;
+                return;
+            }
+
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.Z) { Undo_Click(this, e); e.Handled = true; }
+                else if (e.Key == Key.Y) { Redo_Click(this, e); e.Handled = true; }
+                return;
+            }
+
+            if (e.Key == Key.PageDown || e.Key == Key.Right || e.Key == Key.Space || e.Key == Key.Enter) { Next_Click(this, e); e.Handled = true; }
+            else if (e.Key == Key.PageUp || e.Key == Key.Left || e.Key == Key.Back) { Prev_Click(this, e); e.Handled = true; }
+        }
+
+        /// <summary>
+        /// 键盘钩子转发入口：覆盖层不再持有焦点，快捷键由 StageWindow 的低层钩子送来。
+        /// </summary>
+        public void HandleVkKey(int vk, bool ctrl)
+        {
+            if (vk == 0x1B && WidthPopup.IsOpen)
+            {
+                WidthPopup.IsOpen = false;
+                return;
+            }
+
+            if (ctrl)
+            {
+                if (vk == 0x5A) Undo_Click(this, null);
+                else if (vk == 0x59) Redo_Click(this, null);
+                return;
+            }
+
+            if (vk == 0x22 || vk == 0x27 || vk == 0x20 || vk == 0x0D) Next_Click(this, null);
+            else if (vk == 0x21 || vk == 0x25 || vk == 0x08) Prev_Click(this, null);
+        }
+
+        private static string SafeName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "演示";
+            foreach (char c in Path.GetInvalidFileNameChars())
+                name = name.Replace(c, '-');
+            return name;
+        }
+    }
+}

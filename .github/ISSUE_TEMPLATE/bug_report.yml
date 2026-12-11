@@ -1,0 +1,92 @@
+name: Bug 报告
+description: 放映、批注、安装或兼容性相关问题
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先查看仓库内 docs/TROUBLESHOOTING.md 的常见问题与排障。
+        安全问题请不要公开提交，按 SECURITY.md 的方式私下报告。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 安装包文件名或程序版本号
+      placeholder: "1.6.0 / PPTService+.Setup.exe"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: host
+    attributes:
+      label: 宿主环境
+      options:
+        - PowerPoint 2016
+        - PowerPoint 2019
+        - PowerPoint 2021
+        - Microsoft 365
+        - WPS 演示
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Windows 版本与位数
+      placeholder: "Windows 11 23H2 x64 / Windows 10 22H2 x86"
+    validations:
+      required: true
+
+  - type: input
+    id: install
+    attributes:
+      label: 安装方式
+      placeholder: "安装包 / 便携版 / 源码构建"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开……
+        2. 开始放映……
+        3. 点击……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与截图
+      description: 请粘贴 %LOCALAPPDATA%\PPTService.Next\logs\ 中对应时间的日志，或拖入截图/录屏。
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认
+      options:
+        - label: 已阅读 docs/TROUBLESHOOTING.md 并尝试排障
+          required: true
+        - label: 使用的是本仓库 Release 中的安装包或自行构建的版本
+          required: true

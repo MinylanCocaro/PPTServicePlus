@@ -1,0 +1,46 @@
+# ---- 构建产物 ----
+[Bb]in/
+[Oo]bj/
+dist/
+artifacts/
+installer/staging/
+installer/release/
+release/
+
+# ---- 安装包运行时（从 Microsoft 官方下载） ----
+installer/runtime/*.exe
+installer/runtime/*.msi
+
+# ---- .NET / NuGet ----
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+packages/
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+# ---- 本地工具 SDK（如果放在仓库内） ----
+.tmp-dotnet/
+
+# ---- 日志与临时文件 ----
+*.log
+*.tmp
+*.bak
+*.cache
+TestResults/
+BenchmarkDotNet.Artifacts/
+
+# ---- 操作系统 ----
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# ---- 其他 ----
+*.zip
+*.7z

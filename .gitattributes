@@ -1,0 +1,27 @@
+* text=auto
+
+*.cs      text
+*.xaml    text
+*.csproj  text
+*.sln     text
+*.ps1     text
+*.nsi     text
+*.md      text
+*.yml     text
+*.yaml    text
+*.json    text
+*.config  text
+*.manifest text
+*.editorconfig text
+
+*.ico     binary
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary
+*.svg     text
+*.dll     binary
+*.exe     binary
+*.pdb     binary
+*.zip     binary
+*.isf     binary

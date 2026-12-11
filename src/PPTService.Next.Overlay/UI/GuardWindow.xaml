@@ -1,0 +1,31 @@
+<ui:OverlayWindowBase x:Class="PPTService.Next.Overlay.UI.GuardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:PPTService.Next.Overlay.UI"
+        Title="Guard"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        WindowStartupLocation="Manual"
+        Focusable="False">
+    <!--
+      防误触蒙版：除工具条/左右翻页按钮等 UI 区域外，整屏盖一层几乎不可见的蒙版。
+      - 蒙版像素 alpha>0（约 1% 黑），触摸/鼠标命中测试不会穿透到放映窗口，
+        PPT/WPS 收不到点击、滑动、捏合缩放；
+      - UI 区域在蒙版上挖空（像素 alpha=0），点击/触摸直接落到工具条与翻页按钮，
+        因此开启防误触后仍能正常操作工具、关闭防误触；
+      - Data 由 GuardWindow.SetUiHoles 按 UI 窗口的实际位置动态生成。
+    -->
+    <Path x:Name="MaskPath"
+          Fill="#03000000"
+          IsHitTestVisible="True"
+          PreviewMouseLeftButtonDown="OnPreviewMouseDown"
+          MouseLeftButtonDown="OnMouseDown"
+          PreviewTouchDown="OnPreviewTouchDown"
+          TouchDown="OnTouchDown"
+          PreviewStylusDown="OnPreviewStylusDown"
+          StylusDown="OnStylusDown" />
+</ui:OverlayWindowBase>

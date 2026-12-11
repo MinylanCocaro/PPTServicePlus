@@ -1,0 +1,122 @@
+# 发布到 GitHub
+
+本仓库已经整理为可直接推送的 Git 仓库（首次提交 + `v1.6.0` 标签）。下面是从本地推送到 GitHub 并发布 Release 的完整流程。
+
+## 1. 推送源码
+
+如果还没有远程仓库，先在 GitHub 新建一个**空仓库**（不要勾选自动生成 README / .gitignore / LICENSE），然后：
+
+```bash
+git remote add origin https://github.com/<your-name>/<your-repo>.git
+git branch -M main
+git push -u origin main
+git push origin v1.6.0
+```
+
+首次提交使用的是仓库内配置的占位身份 `PPTService+ Maintainers <ppt-service-plus@users.noreply.github.com>`。如需改成你自己的信息：
+
+```bash
+git config user.name "你的名字"
+git config user.email "你的邮箱"
+git commit --amend --reset-author --no-edit
+git tag -f -a v1.6.0 -m "PPTService+ 1.6.0"
+```
+
+> 只有在你确认要改写历史时才使用 `--amend` / `git tag -f`；已经推送过的仓库请改用一个新标签（例如 `v1.6.1`）。
+
+## 2. 替换仓库地址占位符
+
+README 的“从源码构建”一节包含：
+
+```
+git clone <your-repo-url>
+```
+
+推送后把它替换为实际地址。`.github/workflows/build.yml` 不依赖仓库地址，无需修改。
+
+若要在 README 顶部显示 CI 徽章，在首次 Actions 运行成功后把 `README.md` 中注释掉的徽章取消注释，并替换 `YOUR_NAME/YOUR_REPO`。
+
+## 3. 仓库设置建议
+
+- **Description**：`PowerPoint / WPS 演示批注与放映辅助工具：完美手绘笔迹、白板、总览、翻页、防误触、三指橡皮。`
+- **Topics**：`powerpoint`、`wps`、`wpf`、`dotnet-framework`、`annotation`、`perfect-freehand`、`presentation`、`ink`、`slideshow`
+- **License**：GitHub 会自动识别 GPL-3.0；
+- **Features**：启用 Issues；Discussions 可选；
+- **Security**：启用 Private vulnerability reporting（对应 [SECURITY.md](../SECURITY.md)）；
+- **Actions**：允许运行 workflow。
+
+## 4. 生成发布资产
+
+在本地完成构建后，`release/` 中应包含：
+
+| 文件 | 说明 |
+| --- | --- |
+| `PPTService+.Setup.exe` | NSIS 安装包（内置 .NET 4.8） |
+| `PPTService+.Portable.zip` | 便携版 |
+| `PPTService+.Source.zip` | `git archive` 生成的源码包（只含被 Git 跟踪的文件） |
+| `SHA256SUMS.txt` | 上面三个文件的 SHA-256 |
+
+生成源码包与校验和：
+
+```bash
+git archive --format=zip --prefix=ppt-service-plus-1.6.0/ \
+  -o "release/PPTService+.Source.zip" HEAD
+
+cd release
+sha256sum "PPTService+.Setup.exe" "PPTService+.Portable.zip" "PPTService+.Source.zip" > SHA256SUMS.txt
+```
+
+Windows PowerShell：
+
+```powershell
+git archive --format=zip --prefix=ppt-service-plus-1.6.0/ -o "release\PPTService+.Source.zip" HEAD
+Get-FileHash "release\PPTService+.Setup.exe", "release\PPTService+.Portable.zip", "release\PPTService+.Source.zip" -Algorithm SHA256 |
+  ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
+  Set-Content "release\SHA256SUMS.txt" -Encoding ascii
+```
+
+> `release/` 已在 `.gitignore` 中排除，二进制通过 GitHub Releases 分发，不进入源码历史。
+
+## 5. 创建 Release
+
+1. GitHub → Releases → **Draft a new release**；
+2. 选择标签 `v1.6.0`；
+3. 标题：`PPTService+ 1.6.0`；
+4. 说明可直接使用 [CHANGELOG.md](../CHANGELOG.md) 中 1.6.0 的段落；
+5. 上传四个资产：Setup、Portable、Source、SHA256SUMS；
+6. 勾选“Set as the latest release”后发布。
+
+建议在 Release 说明中附上：
+
+```
+Windows 10/11 · .NET Framework 4.8 · PowerPoint 2016+ / WPS
+安装前请关闭 PowerPoint/WPS。
+下载后可用 SHA256SUMS.txt 校验文件完整性。
+```
+
+## 6. 发布前检查清单
+
+- [ ] `scripts/verify.ps1` 通过，版本号一致；
+- [ ] README 中的 `<your-repo-url>` 已替换；
+- [ ] `LICENSE`、`THIRD-PARTY-NOTICES.md`、`CHANGELOG.md` 已更新；
+- [ ] `release/` 中三个资产均来自同一次构建；
+- [ ] `SHA256SUMS.txt` 已生成并校验；
+- [ ] `third_party/Office/Office.dll` 的来源与授权说明保留；
+- [ ] `installer/runtime/*.exe` 未被提交（体积大且属于 Microsoft 可再发行组件）；
+- [ ] Actions 构建成功。
+
+## 7. 后续版本
+
+1. 更新版本号（见 [BUILD.md](BUILD.md) 第 6 节）；
+2. 在 `CHANGELOG.md` 增加新版本段落；
+3. 构建安装包与便携包；
+4. 提交并打新标签：
+
+```bash
+git add -A
+git commit -m "release: v1.6.1"
+git tag -a v1.6.1 -m "PPTService+ 1.6.1"
+git push origin main --tags
+```
+
+5. 按第 4、5 节生成资产并创建 Release。
