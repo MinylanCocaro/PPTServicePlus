@@ -63,12 +63,6 @@ PPTService+ 把常用操作收敛到一条随放映出现的悬浮工具条上�
 | 本地优先 | 不联网、无遥测；批注、白板、设置、日志全部保存在本机 |
 | 安装升级 | 安装包内置 .NET Framework 4.8 离线安装；升级时自动清理旧的 `PPTService.Next` 安装与开机启动项 |
 
-### 笔迹示例
-
-<p align="center">
-  <img src="docs/images/ink-sample.png" alt="PPTService+ 手写笔迹示例" width="150">
-</p>
-
 ## 界面与架构
 
 ```mermaid
