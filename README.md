@@ -20,6 +20,8 @@
 
 > **直接下载**：安装包与便携版见 [Releases](https://github.com/MinylanCocaro/PPTServicePlus/releases/latest)；不想构建的话，仓库内 [prebuilt/win-x64](prebuilt/win-x64) 已放好可直接运行的程序。
 
+> **维护说明**：本项目由个人在业余时间维护。如遇特殊情况，受开发者时间所限，后续可能无法继续更新，敬请谅解。
+
 ## 目录
 
 - [为什么是 PPTService+](#为什么是-pptservice)

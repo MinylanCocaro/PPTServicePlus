@@ -8,6 +8,8 @@ PPTService+ is a Windows presentation companion for **PowerPoint** and **WPS Pre
 
 > Version 1.6.0. The public product name, executable and install directory are `PPTService+`. Source folders, namespaces and the local data directory keep the historical `PPTService.Next` name for upgrade and annotation compatibility.
 
+> **Maintenance note**: This project is maintained by an individual in their spare time. Under special circumstances, further updates may not be possible due to limited developer time. Apologies in advance.
+
 ## Highlights
 
 - **Perfect-freehand ink** — a C# port of [perfect-freehand](https://github.com/steveruizok/perfect-freehand). Strokes are filled closed outlines instead of WPF `Stroke` nodes, so sharp turns and C/G shapes do not break.
