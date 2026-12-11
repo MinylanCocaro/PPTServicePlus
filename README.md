@@ -18,6 +18,8 @@
 
 > 当前版本 **1.6.0**。对外名称、进程名与安装目录均为 `PPTService+`；源码目录、命名空间与本地数据目录沿用早期的 `PPTService.Next`，用于兼容已有安装与批注数据。
 
+> **直接下载**：安装包与便携版见 [Releases](https://github.com/MinylanCocaro/PPTServicePlus/releases/latest)；不想构建的话，仓库内 [prebuilt/win-x64](prebuilt/win-x64) 已放好可直接运行的程序。
+
 ## 目录
 
 - [为什么是 PPTService+](#为什么是-pptservice)
@@ -96,6 +98,8 @@ flowchart LR
 
 ### 方式一：安装包（推荐）
 
+从 [Releases](https://github.com/MinylanCocaro/PPTServicePlus/releases/latest) 下载 `PPTService+.Setup.exe`，然后：
+
 1. 关闭所有 PowerPoint / WPS 演示文稿；
 2. 运行 `PPTService+.Setup.exe`；
 3. 按向导安装到 `%ProgramFiles%\PPTService+`（安装包会自动检测并安装 .NET Framework 4.8）；
@@ -105,7 +109,7 @@ flowchart LR
 
 ### 方式二：便携版
 
-1. 解压 `PPTService+.Portable.zip` 到固定目录（不要放在临时目录）；
+1. 解压 `PPTService+.Portable.zip` 到固定目录（不要放在临时目录）；仓库内的 [prebuilt/win-x64](prebuilt/win-x64) 就是同一份解压结果，可直接运行；
 2. 直接运行 `PPTService+.exe`，托盘会出现图标；
 3. 若需要 PowerPoint 功能区入口，以管理员身份运行：
 
