@@ -14,7 +14,7 @@
 
 1. 复制整个目录到固定位置（不要放临时目录）；
 2. 双击 `PPTService+.exe`，托盘出现图标；
-3. 需要功能区入口时，在本仓库根目录以管理员身份运行：
+3. 需要功能区入口时，**在解压目录下**以管理员身份运行（`scripts\register-addin.ps1` 已随包附带）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir "该目录的完整路径"

@@ -106,12 +106,12 @@ flowchart LR
 
 ### 方式二：便携版
 
-1. 解压 `PPTService+.Portable.zip` 到固定目录（不要放在临时目录）；仓库内的 [prebuilt/win-x64](prebuilt/win-x64) 就是同一份解压结果，可直接运行；
+1. 下载并解压 `PPTService+.Portable.zip` 到固定目录（不要放在临时目录），目录里应能看到 `PPTService+.exe`、`PPTService+.AddIn.dll` 和 `scripts\` 文件夹；仓库内的 [prebuilt/win-x64](prebuilt/win-x64) 就是同一份内容，可直接运行；
 2. 直接运行 `PPTService+.exe`，托盘会出现图标；
-3. 若需要 PowerPoint 功能区入口，以管理员身份运行：
+3. 若需要 PowerPoint 功能区入口，以管理员身份打开 PowerShell，在解压目录下运行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir "解压目录"
+powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir "解压目录的完整路径"
 ```
 
 > WPS 演示不依赖加载项注册，保持托盘程序运行即可。
