@@ -1,13 +1,13 @@
 # 发布到 GitHub
 
-本仓库已经整理为可直接推送的 Git 仓库（首次提交 + `v1.6.0` 标签）。下面是从本地推送到 GitHub 并发布 Release 的完整流程。
+本仓库已发布在 <https://github.com/MinylanCocaro/PPTServicePlus>（`main` 分支 + `v1.6.0` 标签 + Release）。下面是从本地推送到 GitHub 并发布 Release 的完整流程，后续发新版本时按此操作。
 
 ## 1. 推送源码
 
 如果还没有远程仓库，先在 GitHub 新建一个**空仓库**（不要勾选自动生成 README / .gitignore / LICENSE），然后：
 
 ```bash
-git remote add origin https://github.com/<your-name>/<your-repo>.git
+git remote add origin https://github.com/MinylanCocaro/PPTServicePlus.git
 git branch -M main
 git push -u origin main
 git push origin v1.6.0
@@ -24,17 +24,15 @@ git tag -f -a v1.6.0 -m "PPTService+ 1.6.0"
 
 > 只有在你确认要改写历史时才使用 `--amend` / `git tag -f`；已经推送过的仓库请改用一个新标签（例如 `v1.6.1`）。
 
-## 2. 替换仓库地址占位符
+## 2. 仓库地址
 
-README 的“从源码构建”一节包含：
+仓库地址已固定为 `https://github.com/MinylanCocaro/PPTServicePlus`，README 里的克隆地址、顶部徽章都已指向它。如果仓库改名或迁移，需要同步替换这些位置：
 
-```
-git clone <your-repo-url>
-```
+- `README.md` → “从源码构建”里的 `git clone` 地址与 `cd` 目录名；
+- `README.md` 顶部 Build 徽章中的 `MinylanCocaro/PPTServicePlus`；
+- 本文件中的仓库地址。
 
-推送后把它替换为实际地址。`.github/workflows/build.yml` 不依赖仓库地址，无需修改。
-
-若要在 README 顶部显示 CI 徽章，在首次 Actions 运行成功后把 `README.md` 中注释掉的徽章取消注释，并替换 `YOUR_NAME/YOUR_REPO`。
+`.github/workflows/build.yml` 不依赖仓库地址，无需修改。
 
 ## 3. 仓库设置建议
 
@@ -97,7 +95,7 @@ Windows 10/11 · .NET Framework 4.8 · PowerPoint 2016+ / WPS
 ## 6. 发布前检查清单
 
 - [ ] `scripts/verify.ps1` 通过，版本号一致；
-- [ ] README 中的 `<your-repo-url>` 已替换；
+- [ ] README 中的克隆地址与 `cd` 目录名指向真实仓库；
 - [ ] `LICENSE`、`THIRD-PARTY-NOTICES.md`、`CHANGELOG.md` 已更新；
 - [ ] `release/` 中三个资产均来自同一次构建；
 - [ ] `SHA256SUMS.txt` 已生成并校验；

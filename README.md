@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue.svg"></a>
+  <a href="https://github.com/MinylanCocaro/PPTServicePlus/actions/workflows/build.yml"><img alt="Build" src="https://github.com/MinylanCocaro/PPTServicePlus/actions/workflows/build.yml/badge.svg"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4.svg">
   <img alt=".NET Framework" src="https://img.shields.io/badge/.NET%20Framework-4.8-512BD4.svg">
   <img alt="PowerPoint" src="https://img.shields.io/badge/PowerPoint-2016%2B-D24726.svg">
@@ -119,7 +120,7 @@ powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir 
 
 ```powershell
 git clone https://github.com/MinylanCocaro/PPTServicePlus.git
-cd ppt-service-next
+cd PPTServicePlus
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 ```
