@@ -25,6 +25,8 @@
     <Geometry x:Key="IconSelect">M3,2 L3,13 L6.2,10.3 L8.2,14.5 L10.1,13.6 L8.2,9.5 L12.4,9.2 Z</Geometry>
     <Geometry x:Key="IconPen">M2,14 L2.8,10.4 L10.6,2.6 L13.4,5.4 L5.6,13.2 Z</Geometry>
     <Geometry x:Key="IconEraser">M2.5,11 L7.5,3.5 L14,8 L9,15.5 L3,15.5 Z</Geometry>
+    <!-- 真实橡皮擦轮廓：斜置的长方块 + 一道分色线（描边不填充） -->
+    <Geometry x:Key="IconEraserOutline">M3.1,11.2 L8.7,3.4 L13.3,6.6 L7.7,14.4 Z M4.8,8.9 L9.4,12.1</Geometry>
     <Geometry x:Key="IconHighlighter">M3,13.5 L9.5,3 L13.5,6 L7,16 Z</Geometry>
     <Geometry x:Key="IconBoard">M2,3 H14 V11 H2 Z M5,12 H11 V13.5 H5 Z</Geometry>
     <Geometry x:Key="IconOverview">M2,2 H7 V7 H2 Z M9,2 H14 V7 H9 Z M2,9 H7 V14 H2 Z M9,9 H14 V14 H9 Z</Geometry>
@@ -45,6 +47,19 @@
         <Setter Property="Height" Value="15" />
         <Setter Property="Stretch" Value="Uniform" />
         <Setter Property="Fill" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ButtonBase}}" />
+    </Style>
+
+    <!-- 描边版图标：只画轮廓不填充（橡皮擦用，实心版看起来是一坨黑块） -->
+    <Style x:Key="ToolIconOutline" TargetType="Path">
+        <Setter Property="Width" Value="15" />
+        <Setter Property="Height" Value="15" />
+        <Setter Property="Stretch" Value="Uniform" />
+        <Setter Property="Fill" Value="Transparent" />
+        <Setter Property="StrokeThickness" Value="1.1" />
+        <Setter Property="StrokeLineJoin" Value="Round" />
+        <Setter Property="StrokeStartLineCap" Value="Round" />
+        <Setter Property="StrokeEndLineCap" Value="Round" />
+        <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ButtonBase}}" />
     </Style>
 
     <Style x:Key="ToolButton" TargetType="Button">

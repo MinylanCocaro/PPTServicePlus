@@ -86,6 +86,7 @@ namespace PPTService.Next.Overlay.Services
         public static BitmapSource Render(BitmapSource background, StrokeCollection strokes, int width, int height, Color backgroundFill)
         {
             var visual = new DrawingVisual();
+            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
             using (DrawingContext dc = visual.RenderOpen())
             {
                 var rect = new Rect(0, 0, width, height);
@@ -113,9 +114,20 @@ namespace PPTService.Next.Overlay.Services
                 ? Color.FromArgb(0x88, c.R, c.G, c.B)
                 : Color.FromRgb(c.R, c.G, c.B);
 
+            // “中/英”的画笔笔迹由 libmypaint 生成，导出必须和屏幕用同一套渲染。
+            Rect mypaintBounds;
+            BitmapSource mypaint = MypaintInkImage.RenderStroke(stroke,
+                InkStrokeStyle.ParseStyle(SettingsStore.Current.InkStyle), out mypaintBounds);
+            if (mypaint != null)
+            {
+                dc.DrawImage(mypaint, mypaintBounds);
+                return;
+            }
+
             var points = new List<PerfectFreehand.InputPoint>();
             foreach (StylusPoint p in stroke.StylusPoints)
-                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, p.PressureFactor));
+                // 压感字段现在是“中/英”的笔宽编码，perfect-freehand 不吃它，固定 0.5。
+                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, 0.5));
 
             double length = InkStrokeStyle.PathLength(points);
             var brush = new SolidColorBrush(color);

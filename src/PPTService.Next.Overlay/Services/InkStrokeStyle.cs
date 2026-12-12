@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace PPTService.Next.Overlay.Services
 {
-    /// <summary>笔迹风格：中（原有毛笔感）/ 中英（折角补正、略收敛笔锋）。</summary>
+    /// <summary>笔迹风格：中（毛笔笔锋）/ 中英（直角补正，笔宽随书写速度变化）。</summary>
     internal enum InkStyle
     {
         Chinese = 0,
@@ -26,6 +26,8 @@ namespace PPTService.Next.Overlay.Services
         public static InkStyle ParseStyle(string value)
         {
             if (string.Equals(value, "mixed", StringComparison.OrdinalIgnoreCase)) return InkStyle.Mixed;
+            // 中间试过一版独立的“快慢”风格，现在并进“中/英”，旧设置值直接当“中/英”。
+            if (string.Equals(value, "speed", StringComparison.OrdinalIgnoreCase)) return InkStyle.Mixed;
             return InkStyle.Chinese;
         }
 

@@ -44,7 +44,12 @@ namespace PPTService.Next.Overlay.UI
                 // WPS 或特殊环境下拿不到放映窗口位置时，退回主屏工作区。
                 Rect work = SystemParameters.WorkArea;
                 double panelWidth = Math.Min(1220, Math.Max(900, work.Width - 80));
-                Place(work.Left + (work.Width - panelWidth) / 2, work.Bottom - 64 - 40, panelWidth, 64);
+                double fallbackLeft = work.Left + (work.Width - panelWidth) / 2;
+                double fallbackTop = work.Bottom - 64 - 40;
+                double fallbackHeight = 64;
+                ClampInto(ref fallbackLeft, ref fallbackTop, ref panelWidth, ref fallbackHeight,
+                    work.Left, work.Top, work.Width, work.Height);
+                Place(fallbackLeft, fallbackTop, panelWidth, fallbackHeight);
                 return;
             }
 
@@ -57,7 +62,13 @@ namespace PPTService.Next.Overlay.UI
             double height = ShowBounds.Height / sy;
 
             double w = Math.Min(1220, Math.Max(900, width - 80));
-            Place(left + (width - w) / 2, top + height - 64 - 26, w, 64);
+            double h = 64;
+            double x = left + (width - w) / 2;
+            double y = top + height - 64 - 26;
+            // 屏幕比工具条还窄时缩到屏幕宽度（内容居中，两侧会被窗口裁掉一点），
+            // 但窗口本身绝不越界。
+            ClampInto(ref x, ref y, ref w, ref h, left, top, width, height);
+            Place(x, y, w, h);
         }
 
         private void Window_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)

@@ -53,8 +53,13 @@ namespace PPTService.Next.Overlay.UI
             // 与底部工具条同一基线、同一高度：左右两端各放一个小胶囊。
             // 窄屏时工具条会更靠近两侧，翻页胶囊上移一行避免压住工具条。
             double lift = width < 980 ? 64 : 0;
-            Place(_side == PageSide.Left ? left + 22 : left + width - 106 - 22,
-                top + height - 64 - 26 - lift, 106, 64);
+            double navW = 106;
+            double navH = 64;
+            double navLeft = _side == PageSide.Left ? left + 22 : left + width - navW - 22;
+            double navTop = top + height - navH - 26 - lift;
+            // 夹进放映窗口范围：窗口再窄，胶囊也不会跑到屏幕外。
+            ClampInto(ref navLeft, ref navTop, ref navW, ref navH, left, top, width, height);
+            Place(navLeft, navTop, navW, navH);
         }
 
         public void RefreshPosition()

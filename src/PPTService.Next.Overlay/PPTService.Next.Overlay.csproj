@@ -36,4 +36,11 @@
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
   </ItemGroup>
+  <!-- libmypaint（ISC）及其依赖：放在 exe 同级目录，运行时由 DllImport("libmypaint-0") 直接加载。 -->
+  <ItemGroup>
+    <None Include="..\..\runtime\mypaint-x64\*.dll">
+      <Link>%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
 </Project>

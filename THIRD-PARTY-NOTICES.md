@@ -79,6 +79,45 @@ SOFTWARE.
 
 该文件体积较大且由 Microsoft 分发，因此**不纳入本仓库**，构建安装包前请从 Microsoft 官方下载页获取并放入 `installer/runtime/`。详见 [docs/BUILD.md](docs/BUILD.md)。
 
+## libmypaint
+
+- 项目：https://github.com/mypaint/libmypaint
+- 版本：1.6.1（Windows 预编译包来自 MSYS2 `mingw-w64-ucrt-x86_64-libmypaint`）
+- 用途：“中/英”笔迹风格由 libmypaint 笔刷引擎渲染，`src/PPTService.Next.Overlay/Services/MypaintInterop.cs` 与 `MypaintInk.cs` 为其 P/Invoke 封装
+- 许可证：ISC
+
+```
+ISC License
+
+Copyright (C) 2008-2016 Martin Renold and contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+随程序分发的 libmypaint 运行库位于仓库 `runtime/mypaint-x64/`，均为未修改的独立 DLL，可自行替换：
+
+| 组件 | 版本 | 许可证 |
+| --- | --- | --- |
+| libmypaint-0.dll | 1.6.1 | ISC |
+| libglib-2.0-0.dll / libgobject-2.0-0.dll | 2.90.2 | LGPL-2.1-or-later |
+| libintl-8.dll（gettext-runtime） | 1.0 | LGPL-2.1-or-later |
+| libiconv-2.dll / libcharset-1.dll | 1.19.1 | LGPL-2.1-or-later |
+| libjson-c-5.dll | 0.19 | MIT |
+| libpcre2-8-0.dll | 10.49 | BSD-3-Clause |
+| libffi-8.dll | 3.8.3 | MIT |
+
+LGPL 组件以动态库形式分发，可单独替换；如需重新链接，请从 MSYS2 官方仓库获取同版本源码。
+
 ## Ink-Canvas
 
 - 项目：https://github.com/WXRIW/Ink-Canvas

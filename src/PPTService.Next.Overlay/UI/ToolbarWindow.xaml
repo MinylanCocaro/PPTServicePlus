@@ -128,7 +128,7 @@
                     <ToggleButton x:Name="BtnEraser" Style="{StaticResource ToolToggle}" Click="Eraser_Click"
                                   ToolTip="使用放映软件原生橡皮" Margin="4,2">
                         <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconEraser}" Style="{StaticResource ToolIcon}" Margin="0,0,6,0" />
+                            <Path Data="{StaticResource IconEraserOutline}" Style="{StaticResource ToolIconOutline}" Margin="0,0,6,0" />
                             <TextBlock Text="原生橡皮" />
                         </StackPanel>
                     </ToggleButton>

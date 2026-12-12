@@ -86,6 +86,24 @@ namespace PPTService.Next.Overlay.UI
             if (double.IsNaN(Top) || Math.Abs(Top - top) > 0.5) Top = top;
         }
 
+        /// <summary>
+        /// 把窗口矩形夹进容器（一般是放映窗口所在的那块区域）里，
+        /// 保证工具条/翻页胶囊这类“固定尺寸小组件”永远不会露出屏幕边界。
+        /// 容器比组件还窄时，宁可缩到容器宽度，也不越界。
+        /// </summary>
+        protected static void ClampInto(ref double left, ref double top, ref double width, ref double height,
+            double areaLeft, double areaTop, double areaWidth, double areaHeight)
+        {
+            if (areaWidth <= 0 || areaHeight <= 0) return;
+
+            if (width > areaWidth) width = areaWidth;
+            if (height > areaHeight) height = areaHeight;
+            if (left + width > areaLeft + areaWidth) left = areaLeft + areaWidth - width;
+            if (top + height > areaTop + areaHeight) top = areaTop + areaHeight - height;
+            if (left < areaLeft) left = areaLeft;
+            if (top < areaTop) top = areaTop;
+        }
+
         protected void ApplyPosition(bool fullScreen)
         {
             if (!fullScreen)

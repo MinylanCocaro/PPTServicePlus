@@ -34,8 +34,26 @@ namespace PPTService.Next.Overlay.UI
         private bool _updatingWidth;
         private InkStyle _style;
         private List<PerfectFreehand.InputPoint> _activePoints;
+        private List<float> _activeScales;
+        private readonly System.Diagnostics.Stopwatch _strokeClock = new System.Diagnostics.Stopwatch();
+        private long _lastSampleTicks;
+        private Point _lastSpeedPoint;
+        private float _speedScale = 1f;
+        private double _smoothSpeed;
+        private int _speedBand = 1;
+        private float _penPressure = 0.5f;
+        private bool _penHasPressure;
         private ShapePath _activePath;
-        private readonly Dictionary<Stroke, ShapePath> _inkPaths = new Dictionary<Stroke, ShapePath>();
+        private readonly Dictionary<Stroke, UIElement> _inkPaths = new Dictionary<Stroke, UIElement>();
+
+        // libmypaint 实时预览：画布大小的缓冲区 + 位图复用，避免每一笔都新分配 5.7MB。
+        private MypaintPainter _mpPainter;
+        private Image _mpLiveImage;
+        private WriteableBitmap _mpLiveBitmap;
+        private byte[] _mpBuffer;
+        private bool _mypaintBroken;
+        private RectangleGeometry _mpClip;
+        private Int32Rect _mpDirtyRect;
         private bool _erasing;
         private Point _lastPoint;
         private bool _drawing;
@@ -338,6 +356,9 @@ namespace PPTService.Next.Overlay.UI
         // 直接用鼠标构造 Stroke：透明覆盖层 + Viewbox 缩放下比 InkCanvas 自带输入可靠。
         private void Surface_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            _penHasPressure = false;
+            UpdatePenPressure(e);
+
             // 这一下如果只是用来收起粗细弹层，就不落笔。
             if (_skipSurfaceDown)
             {
@@ -383,19 +404,45 @@ namespace PPTService.Next.Overlay.UI
             {
                 new PerfectFreehand.InputPoint(p.X, p.Y, 0.5)
             };
+            // 落笔时还没有速度数据：从略细一点的宽度、中档起步，避免起笔处鼓出一个圆疙瘩。
+            _activeScales = new List<float> { MypaintPainter.EncodeWidthScale(0.8f) };
+            _speedScale = 0.8f;
+            _smoothSpeed = 0.35;
+            _speedBand = 1;
+            _lastSpeedPoint = p;
+            _strokeClock.Restart();
+            _lastSampleTicks = _strokeClock.ElapsedTicks;
             StartFrameSampling();
 
             Color baseColor = _settings.InkColor;
             Color inkColor = _mode == ToolMode.Highlighter
                 ? Color.FromArgb(0x88, baseColor.R, baseColor.G, baseColor.B)
                 : baseColor;
-            _activePath = new ShapePath
+
+            // “中/英”的画笔交给 libmypaint 实时渲染；荧光笔和“中”仍走矢量轮廓。
+            bool mypaint = UseMypaint();
+            if (mypaint)
             {
-                Fill = new SolidColorBrush(inkColor),
-                IsHitTestVisible = false
-            };
-            InkLayer.Children.Add(_activePath);
-            UpdateActivePath(false);
+                StartMypaintPreview(inkColor);
+                mypaint = _mpPainter != null;
+            }
+
+            if (mypaint)
+            {
+                _activePath = null;
+                FeedMypaint(p, _activeScales[0]);
+                FlushMypaintPreview();
+            }
+            else
+            {
+                _activePath = new ShapePath
+                {
+                    Fill = new SolidColorBrush(inkColor),
+                    IsHitTestVisible = false
+                };
+                InkLayer.Children.Add(_activePath);
+                UpdateActivePath(false);
+            }
 
             SlideRoot.CaptureMouse();
             e.Handled = true;
@@ -417,6 +464,7 @@ namespace PPTService.Next.Overlay.UI
             if (Math.Abs(p.X - _lastPoint.X) < 0.4 && Math.Abs(p.Y - _lastPoint.Y) < 0.4)
                 return;
             _lastPoint = p;
+            UpdatePenPressure(e);
 
             if (_erasing)
             {
@@ -447,7 +495,206 @@ namespace PPTService.Next.Overlay.UI
             }
 
             _activePoints.Add(new PerfectFreehand.InputPoint(p.X, p.Y, 0.5));
-            UpdateActivePath(false);
+            float width = TrackSpeed(p);
+            if (_activeScales != null) _activeScales.Add(width);
+            if (_mpPainter != null) FeedMypaint(p, width);
+            else UpdateActivePath(false);
+        }
+
+        /// <summary>
+        /// 压感笔：读当前压力。鼠标/触摸没有压感，返回并继续用速度估算。
+        /// 希沃的“板书美化”就是压强控粗细，比速度更接近真实笔锋。
+        /// </summary>
+        private void UpdatePenPressure(MouseEventArgs e)
+        {
+            try
+            {
+                StylusDevice stylus = e.StylusDevice;
+                if (stylus == null || stylus.TabletDevice == null) return;
+                if (stylus.TabletDevice.Type != TabletDeviceType.Stylus) return;
+                StylusPointCollection points = stylus.GetStylusPoints(Ink);
+                if (points == null || points.Count == 0) return;
+                float value = points[points.Count - 1].PressureFactor;
+                if (float.IsNaN(value)) return;
+                _penHasPressure = true;
+                _penPressure = Math.Max(0f, Math.Min(1f, value));
+            }
+            catch (Exception)
+            {
+                // 设备断开或取不到点：当作没有压感，不影响书写。
+            }
+        }
+
+        /// <summary>
+        /// 按真实时间算书写速度（px/ms），自动判定“慢/中/快”三档，再编码成能存进笔画的值。
+        /// 时间只在这里用：结果逐点存进笔画，回放、导出、重开文件都直接读这份数据，
+        /// 所以不会出现“写的时候一种粗细、松手后另一种”。
+        /// </summary>
+        private float TrackSpeed(Point p)
+        {
+            double dist = (p - _lastSpeedPoint).Length;
+            double dtMs = 0;
+            // 移动不足 1px 的采样（按帧补的点、笔尖抖动）不参与测速，
+            // 否则会算出“速度≈0”，笔迹一帧粗一帧细，边缘就成了颗粒状。
+            if (dist >= 1.0)
+            {
+                long now = _strokeClock.ElapsedTicks;
+                dtMs = _lastSampleTicks == 0
+                    ? 0
+                    : (now - _lastSampleTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                _lastSampleTicks = now;
+                _lastSpeedPoint = p;
+            }
+            // 同一帧里的多个事件算不出速度，按 2ms 垫底；长停顿按 40ms 封顶。
+            if (dtMs < 2) dtMs = 2;
+            if (dtMs > 40) dtMs = 40;
+
+            if (dist >= 1.0)
+            {
+                double speed = dist / dtMs;                 // px/ms
+                _smoothSpeed += (speed - _smoothSpeed) * 0.45;
+                _speedBand = ClassifyBand(_smoothSpeed, _speedBand);
+            }
+
+            float target = MypaintPainter.BandWidthScale(_speedBand);
+
+            // 压感笔：轻按也收细，但只往“更细”的方向合并——
+            // 压感恒定的设备不会因此变粗变细，快慢的分档仍然在。
+            if (_penHasPressure)
+                target = Math.Min(target, 0.35f + 0.65f * _penPressure);
+
+            // 换档过渡 ~20ms：档位是分明的，但笔画上不会出现硬台阶。
+            double k = 1 - Math.Exp(-dtMs / 20.0);
+            _speedScale += (float)((target - _speedScale) * k);
+            return MypaintPainter.EncodeWidthScale(_speedScale);
+        }
+
+        /// <summary>
+        /// 速度分三档（0=慢 1=中 2=快）。上行、下行用不同阈值（迟滞），
+        /// 速度在临界点附近抖动时不会来回换档、把笔画切成一节一节。
+        /// </summary>
+        private static int ClassifyBand(double speed, int band)
+        {
+            double up = band == 0 ? 0.32 : 0.80;    // 升档阈值
+            double down = band == 2 ? 0.60 : 0.24;  // 降档阈值
+            if (speed > up) return Math.Min(2, band + 1);
+            if (speed < down) return Math.Max(0, band - 1);
+            return band;
+        }
+
+        /// <summary>“中/英”风格 + 画笔 + libmypaint 可用时才用位图笔迹。</summary>
+        private bool UseMypaint()
+        {
+            if (_mypaintBroken) return false;
+            return MypaintInkImage.Applies(_style, _mode == ToolMode.Highlighter);
+        }
+
+        private void StartMypaintPreview(Color color)
+        {
+            try
+            {
+                int bytes = MypaintInkImage.LivePixelWidth * MypaintInkImage.LivePixelHeight * 4;
+                if (_mpLiveBitmap == null)
+                {
+                    _mpLiveBitmap = new WriteableBitmap(MypaintInkImage.LivePixelWidth,
+                        MypaintInkImage.LivePixelHeight, 96, 96, PixelFormats.Pbgra32, null);
+                }
+                if (_mpBuffer == null || _mpBuffer.Length != bytes) _mpBuffer = new byte[bytes];
+                else ClearMypaintBuffer(_mpDirtyRect);
+
+                // 位图是复用的：先把上一笔画过的那块清掉，否则新笔画旁边会挂着旧墨迹。
+                ClearMypaintBitmap(_mpDirtyRect);
+
+                _mpPainter = new MypaintPainter(_settings.InkWidth,
+                    color.R / 255f, color.G / 255f, color.B / 255f,
+                    MypaintInkImage.CanvasWidth, MypaintInkImage.CanvasHeight, 0, 0, _mpBuffer);
+
+                _mpClip = new RectangleGeometry();
+                _mpLiveImage = new Image
+                {
+                    Source = _mpLiveBitmap,
+                    // 位图是 2× 超采样，显示回画布大小由 WPF 缩小，顺带把边缘磨平。
+                    Width = MypaintInkImage.CanvasWidth,
+                    Height = MypaintInkImage.CanvasHeight,
+                    IsHitTestVisible = false,
+                    // 位图是整块画布，只让“已经画过的范围”参与合成，
+                    // 否则每帧都要混合一张半透明大图。
+                    Clip = _mpClip
+                };
+                RenderOptions.SetBitmapScalingMode(_mpLiveImage, BitmapScalingMode.HighQuality);
+                InkLayer.Children.Add(_mpLiveImage);
+            }
+            catch (Exception ex)
+            {
+                _mypaintBroken = true;
+                Log.Error("libmypaint 预览初始化失败，退回矢量笔迹", ex);
+                StopMypaintPreview();
+            }
+        }
+
+        /// <summary>清掉复用缓冲里上一笔的像素（只在它画过的范围内清，不必整块 23MB 抹一遍）。</summary>
+        private void ClearMypaintBuffer(Int32Rect area)
+        {
+            if (_mpBuffer == null || area.Width <= 0 || area.Height <= 0) return;
+            int stride = MypaintInkImage.LivePixelWidth * 4;
+            for (int row = 0; row < area.Height; row++)
+                Array.Clear(_mpBuffer, (area.Y + row) * stride + area.X * 4, area.Width * 4);
+        }
+
+        private void ClearMypaintBitmap(Int32Rect area)
+        {
+            if (_mpLiveBitmap == null || area.Width <= 0 || area.Height <= 0) return;
+            var zeros = new byte[area.Width * area.Height * 4];
+            _mpLiveBitmap.WritePixels(area, zeros, area.Width * 4, 0);
+        }
+
+        private void FeedMypaint(Point p, float widthCode)
+        {
+            if (_mpPainter == null) return;
+            // widthCode 是笔宽系数的编码（0.5=满宽，1=最细），由 TrackSpeed 按速度算好。
+            _mpPainter.StrokeTo((float)p.X, (float)p.Y, widthCode);
+            FlushMypaintPreview();
+        }
+
+        private void FlushMypaintPreview()
+        {
+            if (_mpPainter == null || _mpLiveBitmap == null) return;
+
+            int left, top, right, bottom;
+            if (!_mpPainter.TakePending(out left, out top, out right, out bottom)) return;
+
+            _mpLiveBitmap.WritePixels(new Int32Rect(left, top, right - left, bottom - top),
+                _mpPainter.Pixels, _mpPainter.Stride, top * _mpPainter.Stride + left * 4);
+
+            if (_mpClip != null)
+            {
+                // Clip 用的是画布坐标，脏矩形要除回超采样倍数。
+                int scale = MypaintPainter.RenderScale;
+                Rect area = new Rect(left / (double)scale, top / (double)scale,
+                    (right - left) / (double)scale, (bottom - top) / (double)scale);
+                Rect current = _mpClip.Rect;
+                _mpClip.Rect = current.IsEmpty ? area : Rect.Union(current, area);
+            }
+        }
+
+        private void StopMypaintPreview()
+        {
+            if (_mpLiveImage != null)
+            {
+                InkLayer.Children.Remove(_mpLiveImage);
+                _mpLiveImage = null;
+            }
+            if (_mpPainter != null)
+            {
+                int left, top, right, bottom;
+                if (_mpPainter.TryGetDirtyBounds(out left, out top, out right, out bottom))
+                {
+                    // 记住这一笔画到哪儿，下一次落笔只清这一块。
+                    _mpDirtyRect = new Int32Rect(left, top, right - left, bottom - top);
+                }
+                _mpPainter.Dispose();
+                _mpPainter = null;
+            }
         }
 
         /// <summary>
@@ -516,21 +763,32 @@ namespace PPTService.Next.Overlay.UI
             {
                 UpdateActivePath(true);
                 List<PerfectFreehand.InputPoint> points = _activePoints;
+                List<float> scales = _activeScales;
                 ShapePath path = _activePath;
+                bool hasPreview = path != null || _mpPainter != null;
                 _activePoints = null;
+                _activeScales = null;
                 _activePath = null;
                 _drawing = false;
+                StopMypaintPreview();
 
                 // 单击/极短的一笔也要留下墨点（打点），不再整笔丢弃。
-                if (points != null && points.Count > 0 && path != null)
+                if (points != null && points.Count > 0 && hasPreview)
                 {
                     if (points.Count == 1)
                         points.Add(new PerfectFreehand.InputPoint(points[0].X, points[0].Y, 0.5));
 
                     DrawingAttributes attributes = Ink.DefaultDrawingAttributes.Clone();
                     var stylusPoints = new StylusPointCollection();
-                    foreach (PerfectFreehand.InputPoint p in points)
-                        stylusPoints.Add(new StylusPoint(p.X, p.Y, 0.5f));
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        // “中/英”把笔宽系数存在压感字段里（0.5=满宽），回放和导出直接读，
+                        // 松手后的笔迹与实时预览逐点一致；“中”仍存 0.5。
+                        float width = 0.5f;
+                        if (scales != null && scales.Count > 0)
+                            width = scales[Math.Min(i, scales.Count - 1)];
+                        stylusPoints.Add(new StylusPoint(points[i].X, points[i].Y, width));
+                    }
 
                     var stroke = new Stroke(stylusPoints, attributes);
                     _restoring = true;
@@ -538,7 +796,7 @@ namespace PPTService.Next.Overlay.UI
                     finally { _restoring = false; }
 
                     // 用落笔后的正式轮廓重画：打点会变成圆形，普通笔画与实时预览一致。
-                    InkLayer.Children.Remove(path);
+                    if (path != null) InkLayer.Children.Remove(path);
                     AddInkPath(stroke);
 
                     PushHistory();
@@ -562,6 +820,7 @@ namespace PPTService.Next.Overlay.UI
 
         private void RefreshInkLayer()
         {
+            StopMypaintPreview();
             InkLayer.Children.Clear();
             _inkPaths.Clear();
             _activePath = null;
@@ -574,17 +833,53 @@ namespace PPTService.Next.Overlay.UI
         private void AddInkPath(Stroke stroke)
         {
             if (stroke == null || _inkPaths.ContainsKey(stroke)) return;
-            ShapePath path = CreateInkPath(stroke);
-            _inkPaths[stroke] = path;
-            InkLayer.Children.Add(path);
+            UIElement visual = CreateInkVisual(stroke);
+            _inkPaths[stroke] = visual;
+            InkLayer.Children.Add(visual);
         }
 
         private void RemoveInkPath(Stroke stroke)
         {
-            ShapePath path;
-            if (stroke == null || !_inkPaths.TryGetValue(stroke, out path)) return;
-            InkLayer.Children.Remove(path);
+            UIElement visual;
+            if (stroke == null || !_inkPaths.TryGetValue(stroke, out visual)) return;
+            InkLayer.Children.Remove(visual);
             _inkPaths.Remove(stroke);
+        }
+
+        /// <summary>一笔对应一个可视元素：libmypaint 位图，或 perfect-freehand 填充轮廓。</summary>
+        private UIElement CreateInkVisual(Stroke stroke)
+        {
+            DrawingAttributes attributes = stroke.DrawingAttributes;
+            if (!attributes.IsHighlighter && MypaintInkImage.Applies(_style, false))
+            {
+                try
+                {
+                    Rect bounds;
+                    BitmapSource bitmap = MypaintInkImage.RenderStroke(stroke, _style, out bounds);
+                    if (bitmap != null)
+                    {
+                        var image = new Image
+                        {
+                            Source = bitmap,
+                            Width = bounds.Width,
+                            Height = bounds.Height,
+                            Stretch = Stretch.Fill,
+                            IsHitTestVisible = false
+                        };
+                        // 2× 超采样位图缩回显示尺寸，用高质量缩放磨掉边缘台阶。
+                        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                        Canvas.SetLeft(image, bounds.X);
+                        Canvas.SetTop(image, bounds.Y);
+                        return image;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("libmypaint 重绘笔迹失败，退回矢量轮廓", ex);
+                }
+            }
+
+            return CreateInkPath(stroke);
         }
 
         private ShapePath CreateInkPath(Stroke stroke)
@@ -603,7 +898,8 @@ namespace PPTService.Next.Overlay.UI
 
             var points = new List<PerfectFreehand.InputPoint>();
             foreach (StylusPoint p in stroke.StylusPoints)
-                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, p.PressureFactor));
+                // 压感字段现在是“中/英”的笔宽编码，perfect-freehand 不吃它，固定 0.5。
+                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, 0.5));
 
             double length = InkStrokeStyle.PathLength(points);
 
@@ -625,7 +921,8 @@ namespace PPTService.Next.Overlay.UI
 
         private void UpdateActivePath(bool last)
         {
-            if (_activePath == null || _activePoints == null) return;
+            // libmypaint 预览自己画位图，这里不能再叠一层矢量轮廓。
+            if (_activePath == null || _activePoints == null || _mpPainter != null) return;
 
             bool highlighter = _mode == ToolMode.Highlighter;
             double width = highlighter ? _settings.HighlighterWidth : _settings.InkWidth;
@@ -1009,6 +1306,24 @@ namespace PPTService.Next.Overlay.UI
             BtnStyleMixed.IsChecked = _style == InkStyle.Mixed;
             if (BtnMore != null)
                 BtnMore.Content = _style == InkStyle.Mixed ? "中/英" : "中";
+            UpdateEngineText();
+        }
+
+        /// <summary>
+        /// 面板底部那行显示的是“当前风格正在用的引擎”，不是全局能力：
+        /// 中走 perfect-freehand 矢量轮廓，中/英才走 libmypaint 位图笔刷。
+        /// </summary>
+        private void UpdateEngineText()
+        {
+            if (EngineText == null) return;
+            if (_style == InkStyle.Chinese)
+            {
+                EngineText.Text = "引擎：perfect-freehand 矢量轮廓";
+                return;
+            }
+            EngineText.Text = MypaintPainter.IsSupported
+                ? "引擎：libmypaint 位图笔刷"
+                : "引擎：libmypaint 未加载，已退回矢量轮廓";
         }
 
         private bool _widthMousePending;

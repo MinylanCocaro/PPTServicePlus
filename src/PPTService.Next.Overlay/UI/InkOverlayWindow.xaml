@@ -46,11 +46,9 @@
                             Click="Prev_Click" ToolTip="上一页">
                         <Path Data="{StaticResource IconPrev}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
                     </Button>
-                    <Border Width="1" Height="16" Background="{StaticResource StrokeBrush}" Margin="2,0" />
                     <TextBlock x:Name="PageText" Text="1 / 1" Foreground="{StaticResource TextBrush}"
-                               FontFamily="Consolas" FontSize="12" FontWeight="SemiBold"
-                               TextAlignment="Center" MinWidth="46" VerticalAlignment="Center" />
-                    <Border Width="1" Height="16" Background="{StaticResource StrokeBrush}" Margin="2,0" />
+                               FontFamily="Consolas" FontSize="11" FontWeight="SemiBold"
+                               TextAlignment="Center" MinWidth="26" Margin="1,0" VerticalAlignment="Center" />
                     <Button Style="{StaticResource IconButton}" Width="34" Height="40"
                             Click="Next_Click" ToolTip="下一页">
                         <Path Data="{StaticResource IconNext}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
@@ -78,7 +76,7 @@
                         <Path Data="{StaticResource IconHighlighter}" Style="{StaticResource ToolIcon}" />
                     </ToggleButton>
                     <ToggleButton x:Name="BtnEraser" Style="{StaticResource ToolToggle}" Click="Eraser_Click" ToolTip="橡皮擦">
-                        <Path Data="{StaticResource IconEraser}" Style="{StaticResource ToolIcon}" />
+                        <Path Data="{StaticResource IconEraserOutline}" Style="{StaticResource ToolIconOutline}" />
                     </ToggleButton>
                     <Button x:Name="BtnEraserSize" Style="{StaticResource IconButton}" Click="EraserSize_Click"
                             ToolTip="橡皮大小（点击切换）">
@@ -150,11 +148,9 @@
                             Click="Prev_Click" ToolTip="上一页">
                         <Path Data="{StaticResource IconPrev}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
                     </Button>
-                    <Border Width="1" Height="16" Background="{StaticResource StrokeBrush}" Margin="2,0" />
                     <TextBlock x:Name="PageTextRight" Text="1 / 1" Foreground="{StaticResource TextBrush}"
-                               FontFamily="Consolas" FontSize="12" FontWeight="SemiBold"
-                               TextAlignment="Center" MinWidth="46" VerticalAlignment="Center" />
-                    <Border Width="1" Height="16" Background="{StaticResource StrokeBrush}" Margin="2,0" />
+                               FontFamily="Consolas" FontSize="11" FontWeight="SemiBold"
+                               TextAlignment="Center" MinWidth="26" Margin="1,0" VerticalAlignment="Center" />
                     <Button Style="{StaticResource IconButton}" Width="34" Height="40"
                             Click="Next_Click" ToolTip="下一页">
                         <Path Data="{StaticResource IconNext}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
@@ -206,10 +202,13 @@
                     <ToggleButton x:Name="BtnStyleChinese" Style="{StaticResource ToolToggle}" Content="中"
                                   Click="Style_Click" Tag="chinese" Margin="0,0,6,0" ToolTip="毛笔笔锋，中文手写最自然" />
                     <ToggleButton x:Name="BtnStyleMixed" Style="{StaticResource ToolToggle}" Content="中/英"
-                                  Click="Style_Click" Tag="mixed" ToolTip="折角补正，中英混排都好看" />
+                                  Click="Style_Click" Tag="mixed" ToolTip="硬笔尖，速度自动分慢/中/快三档改粗细，起收笔带锋" />
                 </StackPanel>
                 <TextBlock x:Name="StyleHint" FontSize="11" Foreground="#6B7280" TextWrapping="Wrap"
-                           Text="中：毛笔笔锋；中/英：直角补正、笔锋收敛，中英混排都自然。" />
+                           Text="中：毛笔笔锋，中文手写最自然；中/英：硬笔尖，速度自动分慢/中/快三档改粗细，中英混排都自然。" />
+                <!-- 现场诊断用：确认“中/英”到底跑的是位图笔刷还是退回矢量轮廓 -->
+                <TextBlock x:Name="EngineText" FontSize="11" Foreground="#9CA3AF" Margin="0,8,0,0"
+                           TextWrapping="Wrap" Text="" />
             </StackPanel>
         </Border>
     </Grid>
