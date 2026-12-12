@@ -104,7 +104,7 @@ powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir 
 | `installer/PPTService.Next.nsi` | `VIProductVersion`、`FileVersion`、`DisplayVersion` |
 | `CHANGELOG.md` | 新增版本段落 |
 
-版本号建议遵循语义化版本：`主版本.次版本.修订号`，安装包使用四段式 `1.6.0.0`。
+版本号建议遵循语义化版本：`主版本.次版本.修订号`，安装包使用四段式 `1.6.3.0`。
 
 ## 7. 本地调试
 

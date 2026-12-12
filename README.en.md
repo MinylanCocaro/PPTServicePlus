@@ -6,14 +6,15 @@
 
 PPTService+ is a Windows presentation companion for **PowerPoint** and **WPS Presentation**. It shows a floating toolbar during a slideshow and adds freehand annotation, a whiteboard, slide overview, page navigation, click-through protection, and a three-finger eraser.
 
-> Version 1.6.2. The public product name, executable and install directory are `PPTService+`. Source folders, namespaces and the local data directory keep the historical `PPTService.Next` name for upgrade and annotation compatibility.
+> Version 1.6.3. The public product name, executable and install directory are `PPTService+`. Source folders, namespaces and the local data directory keep the historical `PPTService.Next` name for upgrade and annotation compatibility.
 
 > **Maintenance note**: This project is maintained by an individual in their spare time. Under special circumstances, further updates may not be possible due to limited developer time. Apologies in advance.
 
 ## Highlights
 
-- **Perfect-freehand ink** — a C# port of [perfect-freehand](https://github.com/steveruizok/perfect-freehand). Strokes are filled closed outlines instead of WPF `Stroke` nodes, so sharp turns and C/G shapes do not break.
-- **Brush-like finish** — entry/exit taper, simulated speed pressure, and softer tips for thick pens; the highlighter stays uniform, translucent and taper-free.
+- **Two ink styles** — “中” is a [perfect-freehand](https://github.com/steveruizok/perfect-freehand) port drawn as filled outlines, so sharp turns and C/G shapes never break; “中/英” is a hard-tipped pen rendered by the bundled libmypaint brush engine, with round caps and no bitten-off corners.
+- **Speed-aware width (中/英)** — slow / medium / fast writing is recognised on the fly and mapped to three fixed widths (1 : 0.66 : 0.34), plus entry taper and a sharp exit. Width is encoded per point, so live preview, redraw and PNG export are identical.
+- **Brush-like finish (中)** — entry/exit taper, simulated speed pressure and softer tips for thick pens; the highlighter stays uniform, translucent and taper-free in both styles.
 - **Annotation tools** — pen, highlighter, eraser, 7 colors, preset and custom widths (1–40 px), undo/redo, clear, PNG export.
 - **Whiteboard** — covers the current slide without changing slides; boards and slide ink are stored separately.
 - **Slide overview** — thumbnails with click-to-jump and per-deck caching.

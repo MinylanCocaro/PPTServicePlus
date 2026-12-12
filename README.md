@@ -17,7 +17,7 @@
   <img alt="WPS" src="https://img.shields.io/badge/WPS-演示-FF6A00.svg">
 </p>
 
-> 当前版本 **1.6.2**。对外名称、进程名与安装目录均为 `PPTService+`；源码目录、命名空间与本地数据目录沿用早期的 `PPTService.Next`，用于兼容已有安装与批注数据。
+> 当前版本 **1.6.3**。对外名称、进程名与安装目录均为 `PPTService+`；源码目录、命名空间与本地数据目录沿用早期的 `PPTService.Next`，用于兼容已有安装与批注数据。
 
 > **直接下载**：安装包与便携版见 [Releases](https://github.com/MinylanCocaro/PPTServicePlus/releases/latest)；不想构建的话，仓库内 [prebuilt/win-x64](prebuilt/win-x64) 已放好可直接运行的程序。
 
@@ -108,7 +108,7 @@ flowchart LR
 
 ### 方式二：便携版
 
-1. 下载并解压 `PPTService+.zip`（或复制仓库内 [prebuilt/win-x64](prebuilt/win-x64)）到固定位置（不要放在临时目录），目录里应能看到 `PPTService+.exe`、`PPTService+.AddIn.dll` 和 `scripts\` 文件夹；
+1. 下载并解压 `PPTService+.zip`（或复制仓库内 [prebuilt/win-x64](prebuilt/win-x64)）到固定位置（不要放在临时目录），目录里应能看到 `PPTService+.exe`、`PPTService+.AddIn.dll`、`scripts\` 文件夹，以及 9 个 libmypaint 运行库 DLL（`libmypaint-0.dll`、`libglib-2.0-0.dll` 等，缺了会自动退回矢量轮廓）；
 2. 直接运行 `PPTService+.exe`，托盘会出现图标；
 3. 若需要 PowerPoint 功能区入口，以管理员身份打开 PowerShell，在解压目录下运行：
 
@@ -153,6 +153,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - 白板切换、7 色调色板；
 - 细 / 中 / 粗（4 / 9 / 16px）预设，**双击任意预设**打开自定义大小（1–40px）；
 - 撤销、重做、清空、导出 PNG、关闭批注；
+- 右侧“更多”按钮上直接显示当前笔迹风格（`中` / `中/英`），点开可切换；面板底部有一行引擎诊断，说明当前风格实际用的渲染引擎；
 - 页码显示（翻页胶囊位于屏幕底部左右两侧）。
 
 ### 手势与快捷键
