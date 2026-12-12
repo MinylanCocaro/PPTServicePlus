@@ -123,6 +123,8 @@
                         <Path Data="{StaticResource IconExport}" Style="{StaticResource ToolIcon}" />
                     </Button>
                     <Border Style="{StaticResource SeparatorLine}" />
+                    <Button x:Name="BtnMore" Style="{StaticResource IconButton}" Click="More_Click"
+                            Content="&#x22EF;" FontSize="17" ToolTip="更多：笔迹风格（中文 / 中英 / 英文）" />
                     <Button Style="{StaticResource IconButton}" Click="Close_Click" ToolTip="关闭批注 (Esc)">
                         <Path Data="{StaticResource IconClose}" Style="{StaticResource ToolIcon}" />
                     </Button>
@@ -183,6 +185,29 @@
                 </StackPanel>
                 <TextBlock x:Name="WidthText" Text="4 px" FontSize="12" Foreground="#374151"
                            HorizontalAlignment="Right" />
+            </StackPanel>
+        </Border>
+
+        <!-- 更多：笔迹风格（中文 / 中英 / 英文），与粗细面板同一套“窗口内浮层”逻辑 -->
+        <Border x:Name="MorePanel" Visibility="Collapsed" Panel.ZIndex="21"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,110,92"
+                Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
+                BorderThickness="1" CornerRadius="14" Padding="14,12,14,10">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#1F2937" />
+            </Border.Effect>
+            <StackPanel Width="210">
+                <TextBlock Text="笔迹风格" FontSize="12" Foreground="#6B7280" />
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
+                    <ToggleButton x:Name="BtnStyleChinese" Style="{StaticResource ToolToggle}" Content="中文"
+                                  Click="Style_Click" Tag="chinese" Margin="0,0,4,0" ToolTip="毛笔笔锋，中文手写最自然" />
+                    <ToggleButton x:Name="BtnStyleMixed" Style="{StaticResource ToolToggle}" Content="中英"
+                                  Click="Style_Click" Tag="mixed" Margin="0,0,4,0" ToolTip="折角补正，中英混排都好看" />
+                    <ToggleButton x:Name="BtnStyleEnglish" Style="{StaticResource ToolToggle}" Content="英文"
+                                  Click="Style_Click" Tag="english" ToolTip="硬笔直画，英文不软不塌" />
+                </StackPanel>
+                <TextBlock x:Name="StyleHint" FontSize="11" Foreground="#6B7280" TextWrapping="Wrap"
+                           Text="中文：毛笔笔锋；中英：直角补正、笔锋收敛；英文：等宽硬笔，无笔锋。" />
             </StackPanel>
         </Border>
     </Grid>

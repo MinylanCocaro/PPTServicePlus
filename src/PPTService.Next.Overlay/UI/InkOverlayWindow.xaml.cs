@@ -32,6 +32,7 @@ namespace PPTService.Next.Overlay.UI
         private bool _whiteboard;
         private bool _handMode;
         private bool _updatingWidth;
+        private InkStyle _style;
         private List<PerfectFreehand.InputPoint> _activePoints;
         private ShapePath _activePath;
         private readonly Dictionary<Stroke, ShapePath> _inkPaths = new Dictionary<Stroke, ShapePath>();
@@ -84,6 +85,7 @@ namespace PPTService.Next.Overlay.UI
 
             BuildColorPanel();
             UpdateEraserButton();
+            _style = InkStrokeStyle.ParseStyle(_settings.InkStyle);
             LoadPage(_index);
 
             // 画笔大小滑杆同步到已保存的数值。
@@ -584,7 +586,7 @@ namespace PPTService.Next.Overlay.UI
             _inkPaths.Remove(stroke);
         }
 
-        private static ShapePath CreateInkPath(Stroke stroke)
+        private ShapePath CreateInkPath(Stroke stroke)
         {
             DrawingAttributes attributes = stroke.DrawingAttributes;
             Color c = attributes.Color;
@@ -615,7 +617,7 @@ namespace PPTService.Next.Overlay.UI
             }
 
             PerfectFreehand.Options options =
-                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true, length);
+                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true, length, _style);
             path.Data = BuildOutlineGeometry(PerfectFreehand.GetStroke(points, options));
             return path;
         }
@@ -638,7 +640,7 @@ namespace PPTService.Next.Overlay.UI
                 return;
             }
 
-            PerfectFreehand.Options options = InkStrokeStyle.Create(width, highlighter, last, length);
+            PerfectFreehand.Options options = InkStrokeStyle.Create(width, highlighter, last, length, _style);
             _activePath.Data = BuildOutlineGeometry(PerfectFreehand.GetStroke(_activePoints, options));
         }
 
@@ -969,6 +971,44 @@ namespace PPTService.Next.Overlay.UI
             if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
         }
 
+        /// <summary>工具栏“更多”：笔迹风格（中文 / 中英 / 英文）。</summary>
+        private void More_Click(object sender, RoutedEventArgs e)
+        {
+            if (MorePanel.Visibility == Visibility.Visible)
+            {
+                MorePanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            CloseWidthPopup();
+            RefreshStyleButtons();
+            MorePanel.Visibility = Visibility.Visible;
+        }
+
+        private void Style_Click(object sender, RoutedEventArgs e)
+        {
+            var element = sender as FrameworkElement;
+            if (element == null) return;
+            string key = element.Tag as string;
+            if (string.IsNullOrEmpty(key)) return;
+
+            _settings.InkStyle = key;
+            _style = InkStrokeStyle.ParseStyle(key);
+            SettingsStore.Save();
+            RefreshStyleButtons();
+
+            // 已经落笔的笔迹也按新风格重绘，切回去能立刻看出差别。
+            RefreshInkLayer();
+        }
+
+        private void RefreshStyleButtons()
+        {
+            if (BtnStyleChinese == null) return;
+            BtnStyleChinese.IsChecked = _style == InkStyle.Chinese;
+            BtnStyleMixed.IsChecked = _style == InkStyle.Mixed;
+            BtnStyleEnglish.IsChecked = _style == InkStyle.English;
+        }
+
         private bool _widthMousePending;
         private bool _widthPopupClosedByClick;
         private bool _skipSurfaceDown;
@@ -1047,6 +1087,7 @@ namespace PPTService.Next.Overlay.UI
 
         private void OpenWidthPopup()
         {
+            if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
             // 此时鼠标/触摸已经抬起，直接显示即可，不会被同一次点击立即关闭。
             _updatingWidth = true;
             WidthSlider.Value = Math.Max(WidthSlider.Minimum,
@@ -1069,28 +1110,44 @@ namespace PPTService.Next.Overlay.UI
 
         private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            if (WidthPanel.Visibility != Visibility.Visible) return;
+            bool widthOpen = WidthPanel.Visibility == Visibility.Visible;
+            bool moreOpen = MorePanel.Visibility == Visibility.Visible;
+            if (!widthOpen && !moreOpen) return;
 
-            // 点面板内部（滑杆、-/+、文字）不关闭，否则鼠标点一下滑杆面板就消失。
-            if (IsInsideWidthPanel(e.OriginalSource)) return;
+            var node = e.OriginalSource as DependencyObject;
 
-            // 工具栏上的圆点按钮自己负责开关，别在这里先关再被它打开。
-            if (IsWithin(e.OriginalSource as DependencyObject, BtnWidthCustom)) return;
+            // 点面板内部（滑杆、-/+、风格按钮、文字）不关闭。
+            if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
+            if (moreOpen && IsWithin(node, MorePanel)) return;
+
+            // 工具栏上的圆点/更多按钮自己负责开关，别在这里先关再被它打开。
+            if (IsWithin(node, BtnWidthCustom) || IsWithin(node, BtnMore)) return;
 
             // 点批注区域只是收面板，不要再顺手落一个墨点；
             // 点工具条/翻页按钮时不吞事件，这次点击照常交给按钮，避免点两下。
             if (SlideRoot.IsMouseOver) SuppressSurfaceDown();
-            CloseWidthPopup();
+            ClosePanels();
         }
 
         private void Window_PreviewTouchDown(object sender, TouchEventArgs e)
         {
-            if (WidthPanel.Visibility != Visibility.Visible) return;
-            if (IsInsideWidthPanel(e.OriginalSource)) return;
-            if (IsWithin(e.OriginalSource as DependencyObject, BtnWidthCustom)) return;
+            bool widthOpen = WidthPanel.Visibility == Visibility.Visible;
+            bool moreOpen = MorePanel.Visibility == Visibility.Visible;
+            if (!widthOpen && !moreOpen) return;
+
+            var node = e.OriginalSource as DependencyObject;
+            if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
+            if (moreOpen && IsWithin(node, MorePanel)) return;
+            if (IsWithin(node, BtnWidthCustom) || IsWithin(node, BtnMore)) return;
 
             if (SlideRoot.IsMouseOver) SuppressSurfaceDown();
+            ClosePanels();
+        }
+
+        private void ClosePanels()
+        {
             CloseWidthPopup();
+            if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
         }
 
         /// <summary>判断事件是否来自粗细面板内部。</summary>
@@ -1325,15 +1382,17 @@ namespace PPTService.Next.Overlay.UI
             if (_reloadTimer != null) _reloadTimer.Stop();
             _pendingSlideIndex = 0;
             if (WidthPanel != null) WidthPanel.Visibility = Visibility.Collapsed;
+            if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
             SaveCurrentPage();
             try { _session.SetPointer(PointerMode.None); } catch { }
         }
 
         public void HandleKey(KeyEventArgs e)
         {
-            if (e.Key == Key.Escape && WidthPanel.Visibility == Visibility.Visible)
+            if (e.Key == Key.Escape && (WidthPanel.Visibility == Visibility.Visible
+                || MorePanel.Visibility == Visibility.Visible))
             {
-                CloseWidthPopup();
+                ClosePanels();
                 e.Handled = true;
                 return;
             }
@@ -1354,9 +1413,10 @@ namespace PPTService.Next.Overlay.UI
         /// </summary>
         public void HandleVkKey(int vk, bool ctrl)
         {
-            if (vk == 0x1B && WidthPanel.Visibility == Visibility.Visible)
+            if (vk == 0x1B && (WidthPanel.Visibility == Visibility.Visible
+                || MorePanel.Visibility == Visibility.Visible))
             {
-                CloseWidthPopup();
+                ClosePanels();
                 return;
             }
 

@@ -12,6 +12,8 @@ namespace PPTService.Next.Overlay.Services
         public double InkWidth { get; set; } = 4;
         public double HighlighterWidth { get; set; } = 18;
         public double EraserSize { get; set; } = 22;
+        /// <summary>笔迹风格：chinese / mixed / english。</summary>
+        public string InkStyle { get; set; } = "chinese";
         public bool GuardEnabled { get; set; } = false;
 
         [JsonIgnore]

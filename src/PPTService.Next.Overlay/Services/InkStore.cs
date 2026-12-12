@@ -133,7 +133,8 @@ namespace PPTService.Next.Overlay.Services
             }
 
             PerfectFreehand.Options options =
-                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true, length);
+                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true, length,
+                    InkStrokeStyle.ParseStyle(SettingsStore.Current.InkStyle));
             Geometry geometry = BuildOutlineGeometry(PerfectFreehand.GetStroke(points, options));
             if (geometry == null) return;
 

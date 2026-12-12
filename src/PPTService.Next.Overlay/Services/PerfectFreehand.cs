@@ -39,6 +39,12 @@ namespace PPTService.Next.Overlay.Services
             public double EndTaper;
             /// <summary>起笔 taper 的曲线指数：1=线性；小于 1 时笔尖更快展开，粗笔不会像被削尖。</summary>
             public double StartTaperExponent = 1.0;
+            /// <summary>拐角用斜接(miter)补角，直角不再被“咬掉”一块；中文默认关闭以保持原有毛笔感。</summary>
+            public bool Miter;
+            /// <summary>斜接长度上限（相对笔宽半径），超过则退化成斜切角，避免锐角出长尖刺。</summary>
+            public double MiterLimit = 2.0;
+            /// <summary>是否丢弃“累计长度不足一个笔宽”的起笔点（上游默认行为）。</summary>
+            public bool SkipLeadingLength = true;
         }
 
         internal struct InputPoint
@@ -73,6 +79,7 @@ namespace PPTService.Next.Overlay.Services
             public static Vec operator /(Vec a, double n) { return new Vec(a.X / n, a.Y / n); }
 
             public static double Dot(Vec a, Vec b) { return a.X * b.X + a.Y * b.Y; }
+            public static double Cross(Vec a, Vec b) { return a.X * b.Y - a.Y * b.X; }
             public static double Dist2(Vec a, Vec b) { double dx = a.X - b.X, dy = a.Y - b.Y; return dx * dx + dy * dy; }
             public static double Dist(Vec a, Vec b) { return Math.Sqrt(Dist2(a, b)); }
             public static Vec Per(Vec a) { return new Vec(a.Y, -a.X); }
@@ -174,7 +181,7 @@ namespace PPTService.Next.Overlay.Services
                 double distance = Vec.Dist(point, prev.Point);
                 runningLength += distance;
 
-                if (i < max && !reachedMinimumLength && !shortStroke)
+                if (i < max && !reachedMinimumLength && !shortStroke && options.SkipLeadingLength)
                 {
                     if (runningLength < options.Size) continue;
                     reachedMinimumLength = true;
@@ -299,6 +306,41 @@ namespace PPTService.Next.Overlay.Services
                 bool isPointSharpCorner = prevDpr < 0 && !isPrevPointSharpCorner;
                 bool isNextPointSharpCorner = nextDpr < 0;
 
+                // 直角/折角：原算法只对接近 180° 的反向做楔形补角，90° 折角会被两侧
+                // 平均法线“咬掉”一块（英文 E/L/T/H 最明显）。这里优先用斜接补角，
+                // 超过上限则退化成斜切角；接近原路折返的笔画仍交给下面的楔形分支。
+                bool canMiter = options.Miter && !isLastPoint
+                    && Math.Min(prevDpr, nextDpr) < 0.92
+                    && prevDpr > -0.9 && nextDpr > -0.9;
+
+                if (canMiter)
+                {
+                    isPrevPointSharpCorner = false;
+
+                    Vec nIn = Vec.Per(vector) * radius;
+                    Vec nOut = Vec.Per(nextVector) * radius;
+                    Vec dirIn = -vector;
+                    Vec dirOut = -nextVector;
+
+                    leftPts.Add(point - nIn);
+                    Vec miterLeft;
+                    if (TryMiterPoint(point, -nIn, -nOut, dirIn, dirOut, radius, options.MiterLimit, out miterLeft))
+                        leftPts.Add(miterLeft);
+                    leftPts.Add(point - nOut);
+
+                    rightPts.Add(point + nIn);
+                    Vec miterRight;
+                    if (TryMiterPoint(point, nIn, nOut, dirIn, dirOut, radius, options.MiterLimit, out miterRight))
+                        rightPts.Add(miterRight);
+                    rightPts.Add(point + nOut);
+
+                    prevLeftPoint = leftPts[leftPts.Count - 1];
+                    prevRightPoint = rightPts[rightPts.Count - 1];
+                    prevPressure = pressure;
+                    prevVector = vector;
+                    continue;
+                }
+
                 if (isPointSharpCorner || isNextPointSharpCorner)
                 {
                     Vec offset = Vec.Per(prevVector) * radius;
@@ -397,6 +439,26 @@ namespace PPTService.Next.Overlay.Services
             for (int i = rightPts.Count - 1; i >= 0; i--) output.Add(rightPts[i].ToPoint());
             for (int i = 0; i < startCap.Count; i++) output.Add(startCap[i].ToPoint());
             return output;
+        }
+
+        /// <summary>
+        /// 求两条偏移线的交点，用作斜接拐角。长度超过 limit × 半径时返回 false，
+        /// 调用方退化为斜切角（比原地“咬掉”更接近硬笔直角）。
+        /// </summary>
+        private static bool TryMiterPoint(Vec corner, Vec offsetIn, Vec offsetOut,
+            Vec dirIn, Vec dirOut, double radius, double limit, out Vec point)
+        {
+            point = corner;
+            double denom = Vec.Cross(dirIn, dirOut);
+            if (Math.Abs(denom) < 1e-6) return false;
+
+            Vec start = corner + offsetIn;
+            Vec delta = (corner + offsetOut) - start;
+            double a = Vec.Cross(delta, dirOut) / denom;
+            point = start + dirIn * a;
+
+            double ratio = Vec.Dist(point, corner) / Math.Max(0.001, radius);
+            return ratio <= limit && !double.IsNaN(point.X) && !double.IsNaN(point.Y);
         }
 
         private static double TaperStartEase(double t, double exponent)
