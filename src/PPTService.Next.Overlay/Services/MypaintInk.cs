@@ -95,11 +95,12 @@ namespace PPTService.Next.Overlay.Services
 
         // 快慢笔：写快变细、写慢变粗。速度由界面按真实时间识别成“慢/中/快”三档，
         // 再逐点编码进笔画（见 EncodeWidthScale），实时预览、落笔重绘、导出、重开文件都一样。
-        public const float WidthMinScale = 0.34f;     // 最快一档 = 满宽的 34%（三档差约 1 : 3）
+        public const float WidthMinScale = 0.40f;     // 最快一档 = 满宽的 40%
         private const float MinWidthPx = 1.3f;        // 再细也要有 1.3px 直径，否则看不见
 
-        // 三档笔宽：慢 / 中 / 快。档位越分明，粗细变化越看得见。
-        private static readonly float[] BandScales = { 1.0f, 0.66f, 0.34f };
+        // 三档笔宽：慢 / 中 / 快。上限压到 0.82，慢写不会糊成一坨；
+        // 区间收窄到约 1 : 2，换档时不会突然粗一倍。
+        private static readonly float[] BandScales = { 0.82f, 0.60f, 0.40f };
 
         // 收笔锋：最后这一段逐渐收细，提笔处是尖的（参考图里“C”的收笔就是这个形状）。
         private const float TailTaper = 0.25f;
@@ -331,8 +332,9 @@ namespace PPTService.Next.Overlay.Services
             _emitY = y;
 
             // 起笔收尖：真实笔尖落纸是一条细线，走开才铺满。
-            float taperLen = Math.Max(5f, _baseWidth * 1.2f);
-            float taper = Math.Min(1f, 0.45f + _travel / taperLen * 0.55f);
+            // 起点压到 0.30、坡道拉长到 1.7 倍笔宽，短笔画的开头不再是圆疙瘩。
+            float taperLen = Math.Max(6f, _baseWidth * 1.7f);
+            float taper = Math.Min(1f, 0.30f + _travel / taperLen * 0.70f);
 
             _queue.Enqueue(new QueuedPoint { X = x, Y = y, Width = scale * taper, Arc = _travel });
 

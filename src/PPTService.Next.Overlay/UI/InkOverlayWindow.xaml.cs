@@ -404,10 +404,10 @@ namespace PPTService.Next.Overlay.UI
             {
                 new PerfectFreehand.InputPoint(p.X, p.Y, 0.5)
             };
-            // 落笔时还没有速度数据：从略细一点的宽度、中档起步，避免起笔处鼓出一个圆疙瘩。
-            _activeScales = new List<float> { MypaintPainter.EncodeWidthScale(0.8f) };
-            _speedScale = 0.8f;
-            _smoothSpeed = 0.35;
+            // 落笔时还没有速度数据：从中档偏细起步，避免起笔处鼓出一个圆疙瘩。
+            _activeScales = new List<float> { MypaintPainter.EncodeWidthScale(0.62f) };
+            _speedScale = 0.62f;
+            _smoothSpeed = 0.30;
             _speedBand = 1;
             _lastSpeedPoint = p;
             _strokeClock.Restart();
@@ -561,7 +561,9 @@ namespace PPTService.Next.Overlay.UI
             if (dist >= 1.0)
             {
                 double speed = dist / dtMs;                 // px/ms
-                _smoothSpeed += (speed - _smoothSpeed) * 0.45;
+                // 平滑系数调小：慢写时每帧速度抖动大，收得太快会让笔宽一跳一跳，
+                // 落在纸面上就是“颗粒感”。
+                _smoothSpeed += (speed - _smoothSpeed) * 0.28;
                 _speedBand = ClassifyBand(_smoothSpeed, _speedBand);
             }
 
@@ -572,9 +574,15 @@ namespace PPTService.Next.Overlay.UI
             if (_penHasPressure)
                 target = Math.Min(target, 0.35f + 0.65f * _penPressure);
 
-            // 换档过渡 ~20ms：档位是分明的，但笔画上不会出现硬台阶。
-            double k = 1 - Math.Exp(-dtMs / 20.0);
-            _speedScale += (float)((target - _speedScale) * k);
+            // 换档过渡 ~28ms：档位是分明的，但笔画上不会出现硬台阶。
+            double k = 1 - Math.Exp(-dtMs / 28.0);
+            float next = _speedScale + (float)((target - _speedScale) * k);
+            // 逐点限速：单点最多变化 3.5%，换档时宽度沿笔画爬升而不是一步跳到位，
+            // 这样就不会在慢写的中段留下明显的“串珠”。
+            const float MaxStepPerPoint = 0.035f;
+            if (next > _speedScale + MaxStepPerPoint) next = _speedScale + MaxStepPerPoint;
+            else if (next < _speedScale - MaxStepPerPoint) next = _speedScale - MaxStepPerPoint;
+            _speedScale = next;
             return MypaintPainter.EncodeWidthScale(_speedScale);
         }
 
