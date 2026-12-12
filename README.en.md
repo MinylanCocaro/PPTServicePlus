@@ -26,7 +26,8 @@ PPTService+ is a Windows presentation companion for **PowerPoint** and **WPS Pre
 
 1. Close all PowerPoint / WPS presentations.
 2. Run `PPTService+.Setup.exe` (installs to `%ProgramFiles%\PPTService+`, bundles .NET Framework 4.8).
-3. Start PowerPoint — a “演示” (Present) ribbon tab is added. Start a slideshow and the toolbar appears.
+3. The install folder opens automatically — double-click `PPTService+.exe` there to start the tray process.
+4. Start PowerPoint — a “演示” (Present) ribbon tab is added. Start a slideshow and the toolbar appears.
 
 Portable build: copy `prebuilt/win-x64` to a permanent folder, run `PPTService+.exe`, then optionally register the PowerPoint add-in as administrator:
 

@@ -100,7 +100,8 @@ flowchart LR
 1. 关闭所有 PowerPoint / WPS 演示文稿；
 2. 运行 `PPTService+.Setup.exe`；
 3. 按向导安装到 `%ProgramFiles%\PPTService+`（安装包会自动检测并安装 .NET Framework 4.8）；
-4. 打开 PowerPoint，功能区会出现“演示”选项卡；开始放映后工具条自动出现。
+4. 安装完成后会自动打开安装目录，双击其中的 `PPTService+.exe` 启动托盘程序；
+5. 打开 PowerPoint，功能区会出现“演示”选项卡；开始放映后工具条自动出现。
 
 安装包会同时注册 32/64 位 COM 加载项、写入开机启动项（可选组件），并在升级时清理旧的 `PPTService.Next` 安装目录与启动项。
 
