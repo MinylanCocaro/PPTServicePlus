@@ -86,6 +86,7 @@ namespace PPTService.Next.Overlay.UI
             BuildColorPanel();
             UpdateEraserButton();
             _style = InkStrokeStyle.ParseStyle(_settings.InkStyle);
+            RefreshStyleButtons();
             LoadPage(_index);
 
             // 画笔大小滑杆同步到已保存的数值。
@@ -1006,6 +1007,8 @@ namespace PPTService.Next.Overlay.UI
             if (BtnStyleChinese == null) return;
             BtnStyleChinese.IsChecked = _style == InkStyle.Chinese;
             BtnStyleMixed.IsChecked = _style == InkStyle.Mixed;
+            if (BtnMore != null)
+                BtnMore.Content = _style == InkStyle.Mixed ? "中/英" : "中";
         }
 
         private bool _widthMousePending;

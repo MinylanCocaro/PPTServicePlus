@@ -132,7 +132,9 @@
                     </Button>
                     <Border Style="{StaticResource SeparatorLine}" />
                     <Button x:Name="BtnMore" Style="{StaticResource IconButton}" Click="More_Click"
-                            Content="&#x22EF;" FontSize="17" ToolTip="更多：笔迹风格（中 / 中英）" />
+                            Width="Auto" MinWidth="30" Padding="6,0" FontSize="12"
+                            FontFamily="Microsoft YaHei UI" Content="中"
+                            ToolTip="更多：笔迹风格（中 / 中英）" />
                     <Button Style="{StaticResource IconButton}" Click="Close_Click" ToolTip="关闭批注 (Esc)">
                         <Path Data="{StaticResource IconClose}" Style="{StaticResource ToolIcon}" />
                     </Button>
