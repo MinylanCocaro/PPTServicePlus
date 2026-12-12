@@ -44,20 +44,20 @@
 
 PowerPoint 自带的墨迹在放映模式下功能有限：笔迹风格偏“电子线”，大角度转折容易出现折线/缺口，白板、总览、防误触这些演示现场常用的能力也需要来回切换菜单。
 
-PPTService+ 把常用操作收敛到一条随放映出现的悬浮工具条上，并用 [perfect-freehand](https://github.com/steveruizok/perfect-freehand) 的轮廓算法重写了笔迹渲染：
+PPTService+ 把常用操作收敛到一条随放映出现的悬浮工具条上，笔迹渲染也重写过，提供两套引擎：
 
-- 笔迹是**闭合轮廓填充**，不经过 WPF 原生 `Stroke` 的节点渲染，大角度 C/G/折笔不会断角；
-- 支持起收笔笔锋、速度模拟压感与粗笔柔和笔锋；
+- “中”：用 [perfect-freehand](https://github.com/steveruizok/perfect-freehand) 的轮廓算法做**闭合轮廓填充**，不经过 WPF 原生 `Stroke` 的节点渲染，大角度 C/G/折笔不会断角；支持起收笔笔锋与粗笔柔和笔锋；
+- “中/英”：接入 [libmypaint](https://github.com/mypaint/libmypaint) 笔刷引擎，由托管代码把每个 dab 光栅化成预乘 BGRA 位图，按书写速度自动分慢 / 中 / 快三档改粗细，dab 边缘做 1 像素抗锯齿；
 - 荧光笔保持等宽、半透明、无笔锋；
-- 屏幕显示与 PNG 导出共用同一套轮廓算法，导出效果和看到的一致。
+- 屏幕显示、落笔重绘与 PNG 导出走同一套渲染，导出效果和看到的一致。
 
 ## 功能特性
 
 | 模块 | 能力 |
 | --- | --- |
 | 手绘批注 | 画笔、荧光笔、橡皮、颜色面板、细/中/粗预设、圆点按钮或双击自定义 1–40px、撤销/重做、清空、PNG 导出 |
-| 笔迹风格 | “更多”里切换“中 / 中·英”两套笔迹：毛笔笔锋、折角补正 |
-| 完美手绘笔迹 | C# 移植 perfect-freehand，闭合轮廓填充；大角度不断角；起收笔笔锋；慢笔不越写越粗，快笔可变细 ；libmypaint 笔刷引擎，再由托管代码把每个 dab 光栅化成预乘 BGRA 像素|
+| 笔迹风格 | “更多”里切换“中 / 中/英”两套笔迹：“中”是毛笔笔锋、折角补正；“中/英”是硬笔尖，按书写速度自动分慢 / 中 / 快三档改粗细 |
+| 完美手绘笔迹 | “中”：C# 移植 perfect-freehand，闭合轮廓填充，大角度不断角，起收笔笔锋，慢笔不越写越粗、快笔可变细；“中/英”：libmypaint 笔刷引擎，dab 光栅化为预乘 BGRA 位图 |
 | 白板 | 在当前页上覆盖一层白板，不切换幻灯片；白板与幻灯片批注分开保存 |
 | 幻灯片总览 | 缩略图总览，点击缩略图直接跳页；缩略图按需缓存 |
 | 翻页 | 底部左右翻页胶囊 + 快捷键；加载期间到达的翻页事件不会丢失 |
@@ -85,7 +85,8 @@ flowchart LR
     D --> E[InkOverlayWindow<br/>批注 / 白板]
     D --> F[OverviewWindow<br/>缩略图总览]
 
-    E --> I[PerfectFreehand<br/>轮廓生成]
+    E --> I[PerfectFreehand<br/>“中”：矢量轮廓]
+    E --> K[MypaintInk / MypaintInkImage<br/>“中/英”：2× 位图]
     E --> J[(%LOCALAPPDATA%\\PPTService.Next)]
     F --> J
 ```
@@ -141,7 +142,7 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 - **标注**：打开批注层（画笔、荧光笔、橡皮、颜色、粗细、撤销、导出）；
 - **白板**：在当前页上盖一层白板，不切换幻灯片；
 - **总览**：缩略图总览并跳页；
-- **更多**：使用放映软件原生笔/橡皮；
+- **更多**：切换到放映软件的原生笔 / 橡皮；
 - **防误触**：阻断对放映画面的点击/触摸；
 - **退出放映**：结束当前放映。
 
@@ -218,6 +219,8 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 │  ├─ PPTService.Next.nsi          NSIS 安装脚本
 │  ├─ runtime/                     .NET 4.8 离线安装包（不入库）
 │  └─ staging/                     安装包暂存目录（构建生成）
+├─ prebuilt/win-x64/               便携版目录（含 9 个 libmypaint 运行库）
+├─ runtime/mypaint-x64/            libmypaint 运行库（构建时复制到输出目录）
 ├─ scripts/
 │  ├─ build.ps1                    构建并组装 dist / staging
 │  ├─ register-addin.ps1           开发环境注册加载项
@@ -228,6 +231,8 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 │  └─ PPTService.Next.Overlay/     WPF 悬浮层与托盘（net48）
 ├─ third_party/Office/             Office PIA（构建/运行依赖）
 ├─ PPTService.Next.sln
+├─ CHANGELOG.md
+├─ THIRD-PARTY-NOTICES.md
 ├─ LICENSE                         GPL-3.0
 └─ README.md
 ```
@@ -288,6 +293,7 @@ Copyright (C) 2026 PPTService+ Contributors.
 第三方组件及其许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，主要包括：
 
 - [perfect-freehand](https://github.com/steveruizok/perfect-freehand)（MIT）——笔迹轮廓算法；
+- [libmypaint](https://github.com/mypaint/libmypaint)（ISC）——“中/英”笔迹的笔刷引擎，随程序附带 9 个运行库 DLL，其中 GLib 系列为 LGPL-2.1+；
 - [Newtonsoft.Json](https://www.newtonsoft.com/json)（MIT）——设置持久化；
 - Microsoft Office Primary Interop Assemblies —— Office 互操作，遵循 Microsoft 的授权条款，不属于 GPL 范围；
 - .NET Framework 4.8 离线安装包 —— Microsoft 可再发行组件，不纳入本仓库。
@@ -295,5 +301,6 @@ Copyright (C) 2026 PPTService+ Contributors.
 ## 致谢
 
 - [perfect-freehand](https://github.com/steveruizok/perfect-freehand)：优雅的自由手绘轮廓算法；
+- [libmypaint](https://github.com/mypaint/libmypaint)：成熟的笔刷引擎，让“中/英”有了硬笔尖与速度变化的宽度；
 - [Ink-Canvas](https://github.com/WXRIW/Ink-Canvas)：早期批注交互的参考项目（GPL-3.0）；
 - 所有提交 Issue、反馈实机效果与帮忙测试的老师与同学。

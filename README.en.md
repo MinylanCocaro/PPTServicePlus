@@ -38,9 +38,26 @@ powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir 
 
 WPS Presentation does not need add-in registration; keep the tray process running.
 
+> Keep the whole folder together: `PPTService+.exe` loads 9 bundled libmypaint DLLs (`libmypaint-0.dll`, `libglib-2.0-0.dll`, …) from its own directory. Copying the exe alone drops the 中/英 brush engine and silently falls back to vector outlines.
+
+## Usage
+
+The toolbar appears when a slideshow starts: pen / highlighter / eraser, whiteboard, a 7-color palette, width presets (细 / 中 / 粗 plus a custom slider), undo / redo / clear, PNG export, the 中 / 中/英 style switch (`更多`) and close.
+
+| Shortcut | Action |
+|---|---|
+| `Space` / `Enter` / `PageDown` / `→` | Next slide / animation |
+| `Backspace` / `PageUp` / `←` | Previous slide |
+| `Esc` | Close the topmost popup; press again to leave annotation |
+| Three-finger touch, or a large palm contact | Eraser |
+
+Below the style switch a status line reports the ink engine: `引擎：libmypaint 位图笔刷（当前生效）` means the native brush is loaded; `引擎：矢量回退（libmypaint 未加载）` means the DLLs are missing and 中/英 fell back to outlines.
+
+Full usage notes are available in Chinese: [docs/USAGE.md](docs/USAGE.md).
+
 ## Build
 
-Requirements: Windows 10/11, .NET SDK 8+, NSIS 3.x (installer only), .NET Framework 4.8 developer pack or the reference-assemblies NuGet package.
+Requirements: Windows 10/11, .NET SDK 8+, NSIS 3.x (installer only), .NET Framework 4.8 developer pack or the reference-assemblies NuGet package. On Linux/macOS add `-p:EnableWindowsTargeting=true` to build the Windows-targeted projects.
 
 ```powershell
 dotnet restore PPTService.Next.sln
@@ -69,4 +86,5 @@ GNU General Public License v3.0 — see [LICENSE](LICENSE). Third-party notices 
 ## Acknowledgements
 
 - [perfect-freehand](https://github.com/steveruizok/perfect-freehand) by Steve Ruiz (MIT) for the stroke outline algorithm.
+- [libmypaint](https://github.com/mypaint/libmypaint) (ISC) for the brush engine behind the 中/英 style; the 9 bundled runtime DLLs include LGPL-2.1+ GLib components.
 - [Ink-Canvas](https://github.com/WXRIW/Ink-Canvas) (GPL-3.0) as an early reference for annotation interactions.
