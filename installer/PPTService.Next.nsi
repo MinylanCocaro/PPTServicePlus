@@ -46,9 +46,6 @@ UninstallIcon "..\assets\app.ico"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${APPEXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "启动托盘程序"
-!define MUI_FINISHPAGE_RUN_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -56,6 +53,15 @@ UninstallIcon "..\assets\app.ico"
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
+
+Var InstallDone
+
+; 安装完成后打开安装目录，让用户自己双击启动，避免自动拉起程序造成加载项状态混乱。
+Function .onGUIEnd
+  ${If} $InstallDone == 1
+    ExecShell "open" "$INSTDIR"
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
   ${If} ${RunningX64}
@@ -242,6 +248,8 @@ Section "主程序（必需）" SecMain
   WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTKEY}" "NoRepair" 1
+
+  StrCpy $InstallDone 1
 SectionEnd
 
 Section "开机启动（推荐，WPS 演示需要）" SecAutoStart
