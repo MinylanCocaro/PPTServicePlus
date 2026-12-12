@@ -96,6 +96,12 @@
                             <Button Style="{StaticResource TinyButton}" Click="Width_Click" PreviewMouseLeftButtonDown="WidthPreset_MouseDown" PreviewMouseLeftButtonUp="WidthPreset_MouseUp" PreviewTouchDown="WidthPreset_TouchDown" PreviewTouchUp="WidthPreset_TouchUp" Tag="4" Content="细" ToolTip="4px（双击自定义画笔大小）" />
                             <Button Style="{StaticResource TinyButton}" Click="Width_Click" PreviewMouseLeftButtonDown="WidthPreset_MouseDown" PreviewMouseLeftButtonUp="WidthPreset_MouseUp" PreviewTouchDown="WidthPreset_TouchDown" PreviewTouchUp="WidthPreset_TouchUp" Tag="9" Content="中" ToolTip="9px（双击自定义画笔大小）" />
                             <Button Style="{StaticResource TinyButton}" Click="Width_Click" PreviewMouseLeftButtonDown="WidthPreset_MouseDown" PreviewMouseLeftButtonUp="WidthPreset_MouseUp" PreviewTouchDown="WidthPreset_TouchDown" PreviewTouchUp="WidthPreset_TouchUp" Tag="16" Content="粗" ToolTip="16px（双击自定义画笔大小）" />
+                            <!-- 单击就能打开自定义大小面板：双击预设只是快捷方式，
+                                 滑杆面板依赖双击时容易被“点外面收起”的逻辑吃掉。 -->
+                            <Button x:Name="BtnWidthCustom" Style="{StaticResource IconButton}" Click="WidthCustom_Click"
+                                    Margin="2,0,0,0" ToolTip="自定义画笔大小（点击调整）">
+                                <Ellipse x:Name="WidthDot" Width="8" Height="8" Fill="#374151" />
+                            </Button>
                         </StackPanel>
                     </Grid>
 
@@ -163,9 +169,18 @@
             </Border.Effect>
             <StackPanel Width="210">
                 <TextBlock Text="画笔大小" FontSize="12" Foreground="#6B7280" />
-                <Slider x:Name="WidthSlider" Minimum="1" Maximum="40" Value="4"
-                        TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                        Margin="0,8,0,4" ValueChanged="WidthSlider_ValueChanged" />
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
+                    <!-- 鼠标点滑杆偶尔会被覆盖层的“点外面收起”吃掉，
+                         所以额外提供 -/+ 两个普通按钮，保证鼠标一定能调。 -->
+                    <Button x:Name="WidthMinus" Style="{StaticResource IconButton}" Width="28" Height="28"
+                            Click="WidthStep_Click" Tag="-1" Content="-" ToolTip="减小 1px" />
+                    <Slider x:Name="WidthSlider" Width="130" VerticalAlignment="Center" Margin="8,0"
+                            Minimum="1" Maximum="40" Value="4"
+                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                            ValueChanged="WidthSlider_ValueChanged" />
+                    <Button x:Name="WidthPlus" Style="{StaticResource IconButton}" Width="28" Height="28"
+                            Click="WidthStep_Click" Tag="1" Content="+" ToolTip="增大 1px" />
+                </StackPanel>
                 <TextBlock x:Name="WidthText" Text="4 px" FontSize="12" Foreground="#374151"
                            HorizontalAlignment="Right" />
             </StackPanel>

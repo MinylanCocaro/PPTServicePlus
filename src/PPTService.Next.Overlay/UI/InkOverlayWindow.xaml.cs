@@ -939,6 +939,36 @@ namespace PPTService.Next.Overlay.UI
             if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
         }
 
+        /// <summary>工具栏上的圆点按钮：单击打开/收起自定义大小面板。</summary>
+        private void WidthCustom_Click(object sender, RoutedEventArgs e)
+        {
+            if (WidthPanel.Visibility == Visibility.Visible) CloseWidthPopup();
+            else OpenWidthPopup();
+        }
+
+        /// <summary>面板里的 -/+ 按钮，保证鼠标一定能改大小。</summary>
+        private void WidthStep_Click(object sender, RoutedEventArgs e)
+        {
+            var button = sender as Button;
+            if (button == null) return;
+
+            double delta;
+            if (!double.TryParse(button.Tag as string, out delta)) return;
+
+            double width = Math.Max(WidthSlider.Minimum,
+                Math.Min(WidthSlider.Maximum, Math.Round(_settings.InkWidth + delta)));
+            if (Math.Abs(width - _settings.InkWidth) < 0.5) return;
+
+            _settings.InkWidth = width;
+            _updatingWidth = true;
+            WidthSlider.Value = width;
+            _updatingWidth = false;
+            UpdateWidthText();
+            SettingsStore.Save();
+
+            if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
+        }
+
         private bool _widthMousePending;
         private bool _widthPopupClosedByClick;
         private bool _skipSurfaceDown;
@@ -1040,8 +1070,12 @@ namespace PPTService.Next.Overlay.UI
         private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
             if (WidthPanel.Visibility != Visibility.Visible) return;
-            // 点面板内部（滑杆、文字）不关闭，否则鼠标点一下滑杆面板就消失。
+
+            // 点面板内部（滑杆、-/+、文字）不关闭，否则鼠标点一下滑杆面板就消失。
             if (IsInsideWidthPanel(e.OriginalSource)) return;
+
+            // 工具栏上的圆点按钮自己负责开关，别在这里先关再被它打开。
+            if (IsWithin(e.OriginalSource as DependencyObject, BtnWidthCustom)) return;
 
             // 点批注区域只是收面板，不要再顺手落一个墨点；
             // 点工具条/翻页按钮时不吞事件，这次点击照常交给按钮，避免点两下。
@@ -1053,6 +1087,7 @@ namespace PPTService.Next.Overlay.UI
         {
             if (WidthPanel.Visibility != Visibility.Visible) return;
             if (IsInsideWidthPanel(e.OriginalSource)) return;
+            if (IsWithin(e.OriginalSource as DependencyObject, BtnWidthCustom)) return;
 
             if (SlideRoot.IsMouseOver) SuppressSurfaceDown();
             CloseWidthPopup();
@@ -1062,16 +1097,25 @@ namespace PPTService.Next.Overlay.UI
         private bool IsInsideWidthPanel(object source)
         {
             var node = source as DependencyObject;
+            if (node != null && IsWithin(node, WidthPanel)) return true;
+            // 视觉树取父节点在模板元素上偶尔会失败，鼠标位置是最稳的兜底。
+            return WidthPanel.IsMouseOver;
+        }
+
+        /// <summary>沿视觉树/逻辑树向上找，判断 source 是否位于 ancestor 之内。</summary>
+        private static bool IsWithin(DependencyObject source, DependencyObject ancestor)
+        {
+            var node = source;
             while (node != null)
             {
-                if (ReferenceEquals(node, WidthPanel)) return true;
+                if (ReferenceEquals(node, ancestor)) return true;
 
                 DependencyObject parent = null;
                 try { parent = VisualTreeHelper.GetParent(node); } catch { }
                 if (parent == null) parent = LogicalTreeHelper.GetParent(node);
                 node = parent;
             }
-            return WidthPanel.IsMouseOver;
+            return false;
         }
 
         // 长按防误触 ---------------------------------------------------------
@@ -1105,7 +1149,18 @@ namespace PPTService.Next.Overlay.UI
         private void UpdateWidthText()
         {
             if (WidthText == null) return;
-            WidthText.Text = ((int)Math.Round(_settings.InkWidth)) + " px";
+            int width = (int)Math.Round(_settings.InkWidth);
+            WidthText.Text = width + " px";
+
+            // 工具栏圆点也跟着变粗，一眼能看出当前笔宽。
+            if (WidthDot != null)
+            {
+                double dot = 5 + (width - 1) * (11.0 / 39.0);
+                WidthDot.Width = Math.Max(5, Math.Min(16, dot));
+                WidthDot.Height = WidthDot.Width;
+            }
+            if (BtnWidthCustom != null)
+                BtnWidthCustom.ToolTip = "自定义画笔大小：" + width + "px（点击调整）";
         }
 
         private void Undo_Click(object sender, RoutedEventArgs e)

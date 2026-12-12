@@ -10,7 +10,7 @@
     <AssemblyTitle>PPTService+</AssemblyTitle>
     <Product>PPTService+</Product>
     <Company>PPTService+</Company>
-    <Version>1.6.1</Version>
+    <Version>1.6.2</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
     <Platforms>AnyCPU</Platforms>
