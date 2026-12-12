@@ -104,13 +104,16 @@ flowchart LR
 ```mermaid
 flowchart LR
     A["鼠标 / 笔 / 触摸<br/>（触摸提升为鼠标）"] --> B["Surface_MouseDown/Move/Up<br/>触屏三指 / 压掌"]
-    B --> C["List&lt;PerfectFreehand.InputPoint&gt;<br/>逐帧补采 + 抬起点"]
-    C --> D["PerfectFreehand.GetStrokePoints<br/>streamline / 模拟压力 / 短笔过滤"]
-    D --> E["GetStrokeOutlinePoints<br/>起收笔 taper / 圆角尖角补帽"]
+    B --> C["逐帧补采的采样点<br/>位置 + 笔宽编码"]
+    C --> D{"当前笔迹风格"}
+    D -- "中" --> E["PerfectFreehand<br/>streamline / taper / 圆角补帽"]
     E --> F["StreamGeometry 闭合轮廓"]
     F --> G["InkLayer（Path 填充）"]
-    C --> H["InkCanvas（透明 Stroke，仅存数据）"]
-    F --> I["PNG 导出（同一套轮廓）"]
+    D -- "中/英" --> H["MypaintPainter<br/>libmypaint dab → 2× 位图"]
+    H --> I["Image（WriteableBitmap）"]
+    C --> J["InkCanvas（透明 Stroke，仅存数据）"]
+    F --> K["PNG 导出"]
+    I --> K
 ```
 
 ### 4.1 输入采样
@@ -120,7 +123,7 @@ flowchart LR
 - `MouseUp` 的位置也作为一个采样点，极快的一笔至少保留“按下 + 抬起”两个点；
 - 位置重复（<0.25px）直接丢弃，避免零长度线段。
 
-### 4.2 perfect-freehand
+### 4.2 perfect-freehand（矢量，“中”风格）
 
 `Services/PerfectFreehand.cs` 是 [perfect-freehand](https://github.com/steveruizok/perfect-freehand) 的 C# 移植，主要步骤：
 
@@ -138,7 +141,31 @@ flowchart LR
 | 起笔曲线 | >12px 使用指数 `0.65`，笔尖更快展开，减少“削尖”感 |
 | 荧光笔 | 无 taper、`Thinning=0`、约 `0x88` 透明 |
 
-### 4.3 InkCanvas 的角色
+> 以上参数只作用于“中”风格；“中”不读压感，笔宽字段统一写 `0.5`。荧光笔在两种风格下都走这条矢量路径。
+
+### 4.3 libmypaint（位图，“中/英”风格）
+
+“中/英”不画轮廓，而是把轨迹喂给 libmypaint 笔刷引擎，再由托管代码把每个 dab 光栅化成预乘 BGRA 像素：
+
+| 文件 | 职责 |
+| --- | --- |
+| `Services/MypaintInterop.cs` | P/Invoke 声明；`MypaintNative.CreateSurface` 在托管内存里填 6 个函数指针，实现 `MyPaintSurface` |
+| `Services/MypaintInk.cs` | `MypaintPainter`：建笔刷、喂轨迹、光栅化 dab、按脏区导出裁剪位图 |
+| `Services/MypaintInkImage.cs` | 画布级缓冲（1600×900 逻辑、2× 像素）与 `RenderStroke`，实时预览、落笔重绘、导出共用 |
+
+流水线要点：
+
+1. **超采样**：dab 按 `RenderScale = 2` 渲染，界面用 `BitmapScalingMode.HighQuality` 缩小显示，裁剪对齐偶像素，斜线不再有台阶；
+2. **抗锯齿**：`DrawDab` 用“像素中心到圆周的距离”算覆盖率，固定 1 像素过渡带（圆内实心、圆周半透明、圆外渐隐）；
+3. **并集合成**：重叠 dab 取最大覆盖率而不是 source-over 叠加，不透明笔尖不会出现颗粒或串珠；
+4. **补点**：相邻采样点之间按二次贝塞尔过中点补点（约每 1.2px 一个），相邻段切线连续，快速书写时也不会在采样点折一下；
+5. **笔宽**：速度三档（慢 / 中 / 快 = 1 : 0.66 : 0.34，带迟滞阈值）逐点编码进 `StylusPoint.PressureFactor`，重绘、导出、重开文件读的是同一份数据；
+6. **笔锋**：起笔 `0.6 → 1`（长度 `max(8, 笔宽 × 2.5)`），收笔末段 7~11px 收到 25%，短笔不收锋；
+7. **兜底**：DLL 缺失或位数不匹配时 `IsSupported` 为 false，调用方退回 perfect-freehand 轮廓，程序不会崩。
+
+> 两个已验证的坑：`mypaint_brush_stroke_to` 首帧会从 (0,0) 拉一条线，每笔先用零宽在丢弃型表面上预热一次；`OPAQUE_MULTIPLY` 必须设 `1.0`，否则 dab 叠不到全不透明。
+
+### 4.4 InkCanvas 的角色
 
 `InkCanvas` 仍然负责：
 
@@ -146,11 +173,11 @@ flowchart LR
 - 撤销/重做栈；
 - 命中测试与橡皮擦除。
 
-但它的 `DrawingAttributes.Color` 的 alpha 为 0——**屏幕上看到的笔迹不是 InkCanvas 画的**，而是 `InkLayer` 里按 perfect-freehand 轮廓绘制的 `Path`。这样绕开了 WPF 原生 `StrokeNode` 在大角度处的拆段渲染。
+但它的 `DrawingAttributes.Color` 的 alpha 为 0——**屏幕上看到的笔迹不是 InkCanvas 画的**，而是自绘层：`中` 是 `InkLayer` 里按 perfect-freehand 轮廓绘制的 `Path`，`中/英` 是覆盖在同一层的 `Image` 位图。这样绕开了 WPF 原生 `StrokeNode` 在大角度处的拆段渲染，也不必受 `InkCanvas` 渲染质量的限制。
 
 加载旧批注时，`InkStore` 会把颜色转成透明（保留 RGB、宽度、荧光笔标记），交给自绘层显示；PNG 导出使用同一套轮廓算法，保证导出与屏幕一致。
 
-### 4.4 触摸橡皮
+### 4.5 触摸橡皮
 
 - `TouchDown` 记录触点 ID；同时 3 个触点进入橡皮；大面积压掌（≥55 DIP）也进入；
 - 所有手指松开才退出；

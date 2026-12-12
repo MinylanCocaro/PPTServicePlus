@@ -107,7 +107,23 @@ powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir 
 2. 删除整个 `%LOCALAPPDATA%\PPTService.Next` 目录；
 3. 重新启动。
 
-## 11. 提交 Issue 时请附上
+## 11. 笔迹没有粗细变化 / 边缘发虚
+
+先看批注工具条“更多”面板底部那行引擎诊断：
+
+| 显示 | 含义 | 处理 |
+| --- | --- | --- |
+| `引擎：libmypaint 位图笔刷（当前生效）` | 正常 | — |
+| `libmypaint 未加载，已退回矢量轮廓` | 目录里缺运行库 | 确认 `libmypaint-0.dll`、`libglib-2.0-0.dll` 等 9 个 DLL 与 `PPTService+.exe` 同目录；便携版重新解压，安装包装一遍 |
+| `引擎：perfect-freehand 矢量轮廓` | 当前选的是“中”风格 | “中”本来就没有速度分档，切到“中/英”才有三档粗细 |
+
+其他可能：
+
+- “中/英”的粗细按书写速度分慢/中/快三档，单字过小或写得过于匀速时变化不明显，可以在同一笔里慢起快收对比；
+- 远程桌面、虚拟机里系统的笔/鼠标事件合并严重，轨迹会比本机“钝”，属于输入层限制；
+- 高 DPI 下若觉得边缘发虚，确认没有对程序开启兼容性里的“替代高 DPI 缩放行为”。
+
+## 12. 提交 Issue 时请附上
 
 - Windows 版本与位数；
 - PowerPoint / WPS 版本与位数；
