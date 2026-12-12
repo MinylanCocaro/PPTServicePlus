@@ -31,8 +31,12 @@
             </Grid>
         </Viewbox>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                    Margin="0,0,0,26">
+        <!-- 底部整条工具条放进 Viewbox：屏幕/放映区域不够宽时整体等比缩小，
+             只缩不放，避免左右两侧被裁到屏幕外。 -->
+        <Viewbox Stretch="Uniform" StretchDirection="DownOnly"
+                 HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                 Margin="0,0,0,26">
+            <StackPanel Orientation="Horizontal">
             <!-- 左侧翻页：上一页 / 下一页 -->
             <Border CornerRadius="16" Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource StrokeStrongBrush}" BorderThickness="1"
@@ -158,7 +162,8 @@
                     </Button>
                 </StackPanel>
             </Border>
-        </StackPanel>
+            </StackPanel>
+        </Viewbox>
 
         <!-- 自定义画笔大小：放在窗口内而不是 Popup，
              避免独立窗口的鼠标捕获/焦点问题（点滑杆就被当成“点外面”关掉）。 -->
