@@ -28,6 +28,11 @@ namespace PPTService.Next.Overlay.UI
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int VK_CONTROL = 0x11;
 
+        private const int WH_MOUSE_LL = 14;
+        private const int WM_RBUTTONDOWN = 0x0204;
+        private const int WM_RBUTTONUP = 0x0205;
+        private const int WM_RBUTTONDBLCLK = 0x0206;
+
         // 关闭覆盖层后继续吞掉 Esc 的宽限期：用户连按/长按 Esc 时，
         // 后续按键不能落到 PowerPoint 里把放映结束掉。
         private DispatcherTimer _hookReleaseTimer;
@@ -45,6 +50,9 @@ namespace PPTService.Next.Overlay.UI
         private IntPtr _keyboardHook = IntPtr.Zero;
         private readonly KeyboardHookProc _keyboardProc;
 
+        private IntPtr _rightHook = IntPtr.Zero;
+        private readonly RightClickHookProc _rightProc;
+
         public event EventHandler ClosedByUser;
 
         public StageMode Mode
@@ -57,6 +65,7 @@ namespace PPTService.Next.Overlay.UI
             InitializeComponent();
             _session = session;
             _keyboardProc = OnLowLevelKey;
+            _rightProc = OnRightClickHook;
 
             // 不激活、不抢焦点：WPS 保持前台，动画/视频/动图继续播放。
             // 也不挂到放映窗口的 Owner 上：跨进程挂 Owner 会让 WPS 的放映窗口
@@ -66,6 +75,11 @@ namespace PPTService.Next.Overlay.UI
             // 点击会落进 PowerPoint，可能把放映戳回编辑界面；0.01 肉眼不可见但可命中。
             Opacity = 0.01;
             RefreshBounds();
+
+            // 触摸屏/笔长按一个点会被系统判成“按住并保持”→ 右键，
+            // 会把正在写的笔画当成右键中断。覆盖层自行处理触控，关闭该手势。
+            Stylus.SetIsPressAndHoldEnabled(this, false);
+            Stylus.SetIsFlicksEnabled(this, false);
 
             PreviewKeyDown += OnPreviewKeyDown;
             MouseMove += OnMouseMove;
@@ -83,6 +97,7 @@ namespace PPTService.Next.Overlay.UI
             {
                 ShowSmooth();
                 EnsureKeyboardHook();
+                SyncRightClickGuard();
                 return;
             }
 
@@ -117,6 +132,7 @@ namespace PPTService.Next.Overlay.UI
                 try { Win32.SetTopmost(new System.Windows.Interop.WindowInteropHelper(this).Handle); } catch { }
             }
             EnsureKeyboardHook();
+            SyncRightClickGuard();
             Win32.EnsureCursorVisible();
         }
 
@@ -179,6 +195,7 @@ namespace PPTService.Next.Overlay.UI
                 _mode = StageMode.None;
 
                 ReleaseKeyboardHook();
+                ReleaseRightClickGuard();
                 if (IsVisible) Hide();
 
                 var handler = ClosedByUser;
@@ -242,6 +259,7 @@ namespace PPTService.Next.Overlay.UI
             if (_hookReleaseTimer != null) _hookReleaseTimer.Stop();
             _escGrace = false;
             UnhookKeyboardNow();
+            ReleaseRightClickGuard();
         }
 
         // 键盘钩子 ---------------------------------------------------------
@@ -344,6 +362,82 @@ namespace PPTService.Next.Overlay.UI
                 if (handled) return (IntPtr)1;
             }
             return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+
+        // 右键屏蔽 ---------------------------------------------------------
+        // 触摸屏长按会被系统/放映软件转换成右键：弹出菜单，并让正在写的笔画中断。
+        // 批注期间右键没有用途，用低层鼠标钩子把覆盖层区域内的右键全部吞掉。
+        private delegate IntPtr RightClickHookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSLLHOOKSTRUCT
+        {
+            public POINT pt;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, RightClickHookProc proc, IntPtr hMod, uint threadId);
+
+        private void SyncRightClickGuard()
+        {
+            if (_mode == StageMode.Ink || _mode == StageMode.Whiteboard) EnsureRightClickGuard();
+            else ReleaseRightClickGuard();
+        }
+
+        private void EnsureRightClickGuard()
+        {
+            if (_rightHook != IntPtr.Zero) return;
+            try
+            {
+                string module = System.Diagnostics.Process.GetCurrentProcess().MainModule.ModuleName;
+                _rightHook = SetWindowsHookEx(WH_MOUSE_LL, _rightProc, GetModuleHandle(module), 0);
+                if (_rightHook == IntPtr.Zero)
+                {
+                    Log.Error("安装右键屏蔽钩子失败: SetWindowsHookEx 返回 0",
+                        new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("安装右键屏蔽钩子失败", ex);
+            }
+        }
+
+        private void ReleaseRightClickGuard()
+        {
+            if (_rightHook == IntPtr.Zero) return;
+            try { UnhookWindowsHookEx(_rightHook); } catch { }
+            _rightHook = IntPtr.Zero;
+        }
+
+        private IntPtr OnRightClickHook(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0 && (_mode == StageMode.Ink || _mode == StageMode.Whiteboard))
+                {
+                    int msg = wParam.ToInt32();
+                    if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_RBUTTONDBLCLK)
+                    {
+                        MSLLHOOKSTRUCT data = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(
+                            lParam, typeof(MSLLHOOKSTRUCT));
+
+                        RECT rect;
+                        if (Win32.TryGetWindowRect(Hwnd, out rect)
+                            && data.pt.X >= rect.Left && data.pt.X < rect.Right
+                            && data.pt.Y >= rect.Top && data.pt.Y < rect.Bottom)
+                        {
+                            return (IntPtr)1;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return CallNextHookEx(_rightHook, nCode, wParam, lParam);
         }
 
         private static bool IsStageKey(int vk, bool ctrl)

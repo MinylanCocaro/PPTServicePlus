@@ -1,6 +1,6 @@
 # 发布到 GitHub
 
-本仓库已发布在 <https://github.com/MinylanCocaro/PPTServicePlus>（`main` 分支 + `v1.6.0` 标签 + Release）。下面是从本地推送到 GitHub 并发布 Release 的完整流程，后续发新版本时按此操作。
+本仓库已发布在 <https://github.com/MinylanCocaro/PPTServicePlus>（`main` 分支 + `v1.6.1` 标签 + Release）。下面是从本地推送到 GitHub 并发布 Release 的完整流程，后续发新版本时按此操作。
 
 ## 1. 推送源码
 
@@ -10,7 +10,7 @@
 git remote add origin https://github.com/MinylanCocaro/PPTServicePlus.git
 git branch -M main
 git push -u origin main
-git push origin v1.6.0
+git push origin v1.6.1
 ```
 
 首次提交使用的是仓库内配置的占位身份 `PPTService+ Maintainers <ppt-service-plus@users.noreply.github.com>`。如需改成你自己的信息：
@@ -19,7 +19,7 @@ git push origin v1.6.0
 git config user.name "你的名字"
 git config user.email "你的邮箱"
 git commit --amend --reset-author --no-edit
-git tag -f -a v1.6.0 -m "PPTService+ 1.6.0"
+git tag -f -a v1.6.1 -m "PPTService+ 1.6.1"
 ```
 
 > 只有在你确认要改写历史时才使用 `--amend` / `git tag -f`；已经推送过的仓库请改用一个新标签（例如 `v1.6.1`）。
@@ -57,7 +57,7 @@ git tag -f -a v1.6.0 -m "PPTService+ 1.6.0"
 生成源码包与校验和：
 
 ```bash
-git archive --format=zip --prefix=ppt-service-plus-1.6.0/ \
+git archive --format=zip --prefix=ppt-service-plus-1.6.1/ \
   -o "release/PPTService+.Source.zip" HEAD
 
 cd release
@@ -67,7 +67,7 @@ sha256sum "PPTService+.Setup.exe" "PPTService+.Portable.zip" "PPTService+.Source
 Windows PowerShell：
 
 ```powershell
-git archive --format=zip --prefix=ppt-service-plus-1.6.0/ -o "release\PPTService+.Source.zip" HEAD
+git archive --format=zip --prefix=ppt-service-plus-1.6.1/ -o "release\PPTService+.Source.zip" HEAD
 Get-FileHash "release\PPTService+.Setup.exe", "release\PPTService+.Portable.zip", "release\PPTService+.Source.zip" -Algorithm SHA256 |
   ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
   Set-Content "release\SHA256SUMS.txt" -Encoding ascii
@@ -78,9 +78,9 @@ Get-FileHash "release\PPTService+.Setup.exe", "release\PPTService+.Portable.zip"
 ## 5. 创建 Release
 
 1. GitHub → Releases → **Draft a new release**；
-2. 选择标签 `v1.6.0`；
-3. 标题：`PPTService+ 1.6.0`；
-4. 说明可直接使用 [CHANGELOG.md](../CHANGELOG.md) 中 1.6.0 的段落；
+2. 选择标签 `v1.6.1`；
+3. 标题：`PPTService+ 1.6.1`；
+4. 说明可直接使用 [CHANGELOG.md](../CHANGELOG.md) 中 1.6.1 的段落；
 5. 上传四个资产：Setup、Portable、Source、SHA256SUMS；
 6. 勾选“Set as the latest release”后发布。
 

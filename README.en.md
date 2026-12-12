@@ -6,7 +6,7 @@
 
 PPTService+ is a Windows presentation companion for **PowerPoint** and **WPS Presentation**. It shows a floating toolbar during a slideshow and adds freehand annotation, a whiteboard, slide overview, page navigation, click-through protection, and a three-finger eraser.
 
-> Version 1.6.0. The public product name, executable and install directory are `PPTService+`. Source folders, namespaces and the local data directory keep the historical `PPTService.Next` name for upgrade and annotation compatibility.
+> Version 1.6.1. The public product name, executable and install directory are `PPTService+`. Source folders, namespaces and the local data directory keep the historical `PPTService.Next` name for upgrade and annotation compatibility.
 
 > **Maintenance note**: This project is maintained by an individual in their spare time. Under special circumstances, further updates may not be possible due to limited developer time. Apologies in advance.
 

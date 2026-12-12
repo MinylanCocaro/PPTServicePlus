@@ -64,6 +64,20 @@ namespace PPTService.Next.Overlay.UI
                 new MouseButtonEventHandler(Window_PreviewMouseDown), true);
             RootLayer.AddHandler(PreviewTouchDownEvent,
                 new EventHandler<TouchEventArgs>(Window_PreviewTouchDown), true);
+
+            // 触摸屏/笔长按一个点不动，会被系统识别成“按住并保持”→ 右键（RightTap），
+            // 写字写到一半就被判成右键并中断笔画。批注界面完全自己处理触控，
+            // 这里关掉系统手势，并吞掉可能残留的右键/上下文菜单事件。
+            Stylus.SetIsPressAndHoldEnabled(RootLayer, false);
+            Stylus.SetIsFlicksEnabled(RootLayer, false);
+            RootLayer.AddHandler(StylusSystemGestureEvent,
+                new StylusSystemGestureEventHandler(RootLayer_StylusSystemGesture), true);
+            RootLayer.AddHandler(PreviewMouseRightButtonDownEvent,
+                new MouseButtonEventHandler(RootLayer_PreviewRightButton), true);
+            RootLayer.AddHandler(PreviewMouseRightButtonUpEvent,
+                new MouseButtonEventHandler(RootLayer_PreviewRightButton), true);
+            RootLayer.AddHandler(ContextMenuOpeningEvent,
+                new ContextMenuEventHandler(RootLayer_ContextMenuOpening), true);
             _index = Math.Max(1, session.CurrentIndex);
 
             // 永远不激活：窗口只作为 Stage 的内容宿主，绝不抢放映窗口的焦点。
@@ -1035,6 +1049,34 @@ namespace PPTService.Next.Overlay.UI
                 node = parent;
             }
             return false;
+        }
+
+        // 长按防误触 ---------------------------------------------------------
+        /// <summary>
+        /// 长按被系统解释成右键时，拦下 RightTap / HoldEnter，
+        /// 避免正在写的笔画被判定为右键而中断。
+        /// </summary>
+        private void RootLayer_StylusSystemGesture(object sender, StylusSystemGestureEventArgs e)
+        {
+            // 鼠标模式保留系统手势；画笔/荧光笔/橡皮下不需要右键。
+            if (_handMode) return;
+            if (e.SystemGesture == SystemGesture.RightTap
+                || e.SystemGesture == SystemGesture.HoldEnter
+                || e.SystemGesture == SystemGesture.HoldLeave)
+            {
+                e.Handled = true;
+            }
+        }
+
+        private void RootLayer_PreviewRightButton(object sender, MouseButtonEventArgs e)
+        {
+            // 右键在批注界面没有功能，吞掉可以防止弹出菜单、也避免打断笔画。
+            if (!_handMode) e.Handled = true;
+        }
+
+        private void RootLayer_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            if (!_handMode) e.Handled = true;
         }
 
         private void UpdateWidthText()
