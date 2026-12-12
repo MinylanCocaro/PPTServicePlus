@@ -117,13 +117,24 @@ namespace PPTService.Next.Overlay.Services
             foreach (StylusPoint p in stroke.StylusPoints)
                 points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, p.PressureFactor));
 
+            double length = InkStrokeStyle.PathLength(points);
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+
+            // 打点：长度几乎为 0，画成和屏幕上一致的圆点。
+            if (length < InkStrokeStyle.DotLength && stroke.StylusPoints.Count > 0)
+            {
+                StylusPoint first = stroke.StylusPoints[0];
+                double diameter = Math.Max(1, attributes.Width);
+                dc.DrawEllipse(brush, null, new Point(first.X, first.Y), diameter / 2, diameter / 2);
+                return;
+            }
+
             PerfectFreehand.Options options =
-                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true);
+                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true, length);
             Geometry geometry = BuildOutlineGeometry(PerfectFreehand.GetStroke(points, options));
             if (geometry == null) return;
 
-            var brush = new SolidColorBrush(color);
-            brush.Freeze();
             dc.DrawGeometry(brush, null, geometry);
         }
 

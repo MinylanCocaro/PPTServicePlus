@@ -97,25 +97,6 @@
                             <Button Style="{StaticResource TinyButton}" Click="Width_Click" PreviewMouseLeftButtonDown="WidthPreset_MouseDown" PreviewMouseLeftButtonUp="WidthPreset_MouseUp" PreviewTouchDown="WidthPreset_TouchDown" PreviewTouchUp="WidthPreset_TouchUp" Tag="9" Content="中" ToolTip="9px（双击自定义画笔大小）" />
                             <Button Style="{StaticResource TinyButton}" Click="Width_Click" PreviewMouseLeftButtonDown="WidthPreset_MouseDown" PreviewMouseLeftButtonUp="WidthPreset_MouseUp" PreviewTouchDown="WidthPreset_TouchDown" PreviewTouchUp="WidthPreset_TouchUp" Tag="16" Content="粗" ToolTip="16px（双击自定义画笔大小）" />
                         </StackPanel>
-
-                        <Popup x:Name="WidthPopup" StaysOpen="True" AllowsTransparency="True"
-                               PlacementTarget="{Binding ElementName=WidthPresetAnchor}" Placement="Top"
-                               PopupAnimation="Fade">
-                            <Border Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
-                                    BorderThickness="1" CornerRadius="14" Padding="14,12,14,10" Margin="0,0,0,8">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#1F2937" />
-                                </Border.Effect>
-                                <StackPanel Width="210">
-                                    <TextBlock Text="画笔大小" FontSize="12" Foreground="#6B7280" />
-                                    <Slider x:Name="WidthSlider" Minimum="1" Maximum="40" Value="4"
-                                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                            Margin="0,8,0,4" ValueChanged="WidthSlider_ValueChanged" />
-                                    <TextBlock x:Name="WidthText" Text="4 px" FontSize="12" Foreground="#374151"
-                                               HorizontalAlignment="Right" />
-                                </StackPanel>
-                            </Border>
-                        </Popup>
                     </Grid>
 
                     <Border Style="{StaticResource SeparatorLine}" />
@@ -170,5 +151,24 @@
                 </StackPanel>
             </Border>
         </StackPanel>
+
+        <!-- 自定义画笔大小：放在窗口内而不是 Popup，
+             避免独立窗口的鼠标捕获/焦点问题（点滑杆就被当成“点外面”关掉）。 -->
+        <Border x:Name="WidthPanel" Visibility="Collapsed" Panel.ZIndex="20"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,92"
+                Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
+                BorderThickness="1" CornerRadius="14" Padding="14,12,14,10">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#1F2937" />
+            </Border.Effect>
+            <StackPanel Width="210">
+                <TextBlock Text="画笔大小" FontSize="12" Foreground="#6B7280" />
+                <Slider x:Name="WidthSlider" Minimum="1" Maximum="40" Value="4"
+                        TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                        Margin="0,8,0,4" ValueChanged="WidthSlider_ValueChanged" />
+                <TextBlock x:Name="WidthText" Text="4 px" FontSize="12" Foreground="#374151"
+                           HorizontalAlignment="Right" />
+            </StackPanel>
+        </Border>
     </Grid>
 </ui:OverlayWindowBase>

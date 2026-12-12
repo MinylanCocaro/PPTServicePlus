@@ -518,9 +518,12 @@ namespace PPTService.Next.Overlay.UI
                 _activePath = null;
                 _drawing = false;
 
-                // 单击不落点，避免误触留下一个圆点。
-                if (points != null && points.Count > 1 && path != null)
+                // 单击/极短的一笔也要留下墨点（打点），不再整笔丢弃。
+                if (points != null && points.Count > 0 && path != null)
                 {
+                    if (points.Count == 1)
+                        points.Add(new PerfectFreehand.InputPoint(points[0].X, points[0].Y, 0.5));
+
                     DrawingAttributes attributes = Ink.DefaultDrawingAttributes.Clone();
                     var stylusPoints = new StylusPointCollection();
                     foreach (PerfectFreehand.InputPoint p in points)
@@ -531,7 +534,10 @@ namespace PPTService.Next.Overlay.UI
                     try { Ink.Strokes.Add(stroke); }
                     finally { _restoring = false; }
 
-                    _inkPaths[stroke] = path;
+                    // 用落笔后的正式轮廓重画：打点会变成圆形，普通笔画与实时预览一致。
+                    InkLayer.Children.Remove(path);
+                    AddInkPath(stroke);
+
                     PushHistory();
                     _last = Ink.Strokes.Clone();
                     SaveCurrentPage();
@@ -596,8 +602,21 @@ namespace PPTService.Next.Overlay.UI
             foreach (StylusPoint p in stroke.StylusPoints)
                 points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, p.PressureFactor));
 
+            double length = InkStrokeStyle.PathLength(points);
+
+            // 打点：长度几乎为 0 的笔画画成一个圆，而不是交给 perfect-freehand。
+            if (length < InkStrokeStyle.DotLength)
+            {
+                StylusPoint first = stroke.StylusPoints[0];
+                double diameter = Math.Max(1, attributes.Width);
+                var dot = new EllipseGeometry(new Point(first.X, first.Y), diameter / 2, diameter / 2);
+                dot.Freeze();
+                path.Data = dot;
+                return path;
+            }
+
             PerfectFreehand.Options options =
-                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true);
+                InkStrokeStyle.Create(attributes.Width, attributes.IsHighlighter, true, length);
             path.Data = BuildOutlineGeometry(PerfectFreehand.GetStroke(points, options));
             return path;
         }
@@ -608,7 +627,8 @@ namespace PPTService.Next.Overlay.UI
 
             bool highlighter = _mode == ToolMode.Highlighter;
             double width = highlighter ? _settings.HighlighterWidth : _settings.InkWidth;
-            PerfectFreehand.Options options = InkStrokeStyle.Create(width, highlighter, last);
+            double length = InkStrokeStyle.PathLength(_activePoints);
+            PerfectFreehand.Options options = InkStrokeStyle.Create(width, highlighter, last, length);
             _activePath.Data = BuildOutlineGeometry(PerfectFreehand.GetStroke(_activePoints, options));
         }
 
@@ -987,68 +1007,61 @@ namespace PPTService.Next.Overlay.UI
 
         private void OpenWidthPopup()
         {
-            // 此时鼠标/触摸已经抬起，直接打开即可，不会被同一次点击立即关闭。
+            // 此时鼠标/触摸已经抬起，直接显示即可，不会被同一次点击立即关闭。
             _updatingWidth = true;
             WidthSlider.Value = Math.Max(WidthSlider.Minimum,
                 Math.Min(WidthSlider.Maximum, _settings.InkWidth));
             _updatingWidth = false;
             UpdateWidthText();
-            WidthPopup.IsOpen = true;
+            WidthPanel.Visibility = Visibility.Visible;
+        }
+
+        private void CloseWidthPopup()
+        {
+            if (WidthPanel.Visibility != Visibility.Visible) return;
+            WidthPanel.Visibility = Visibility.Collapsed;
+            _widthMousePending = false;
+            _widthTouchPending = false;
+            _widthPopupClosedByClick = true;
+            Dispatcher.BeginInvoke(new Action(() => _widthPopupClosedByClick = false),
+                System.Windows.Threading.DispatcherPriority.Input);
         }
 
         private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            // 只要在批注界面上按下鼠标就收起；点预设按钮也收起，避免弹层怎么点都关不掉。
-            if (!WidthPopup.IsOpen) return;
-            // Popup 的内容在独立窗口里，但事件仍可能冒泡到这里；点滑杆时不能把弹层关掉。
-            if (IsInsideWidthPopup(e.OriginalSource)) return;
-            if (WidthPopup.Child != null && WidthPopup.Child.IsMouseOver) return;
+            if (WidthPanel.Visibility != Visibility.Visible) return;
+            // 点面板内部（滑杆、文字）不关闭，否则鼠标点一下滑杆面板就消失。
+            if (IsInsideWidthPanel(e.OriginalSource)) return;
 
-            WidthPopup.IsOpen = false;
-            _widthMousePending = false;
-            _widthTouchPending = false;
-            _widthPopupClosedByClick = true;
-            Dispatcher.BeginInvoke(new Action(() => _widthPopupClosedByClick = false),
-                System.Windows.Threading.DispatcherPriority.Input);
-
-            // 点在批注区域上只是收弹层，不要再顺手落一个墨点。
+            // 点批注区域只是收面板，不要再顺手落一个墨点；
+            // 点工具条/翻页按钮时不吞事件，这次点击照常交给按钮，避免点两下。
             if (SlideRoot.IsMouseOver) SuppressSurfaceDown();
+            CloseWidthPopup();
         }
 
         private void Window_PreviewTouchDown(object sender, TouchEventArgs e)
         {
-            if (!WidthPopup.IsOpen) return;
-            if (IsInsideWidthPopup(e.OriginalSource)) return;
-            if (WidthPopup.Child != null && WidthPopup.Child.IsMouseOver) return;
+            if (WidthPanel.Visibility != Visibility.Visible) return;
+            if (IsInsideWidthPanel(e.OriginalSource)) return;
 
-            WidthPopup.IsOpen = false;
-            _widthMousePending = false;
-            _widthTouchPending = false;
-            _widthPopupClosedByClick = true;
-            Dispatcher.BeginInvoke(new Action(() => _widthPopupClosedByClick = false),
-                System.Windows.Threading.DispatcherPriority.Input);
-
-            // 触屏点批注区域同样只收弹层，不触发落笔。
             if (SlideRoot.IsMouseOver) SuppressSurfaceDown();
+            CloseWidthPopup();
         }
 
-        /// <summary>
-        /// 判断事件是否来自粗细弹层内部（Popup 内容在独立的可视树里）。
-        /// </summary>
-        private bool IsInsideWidthPopup(object source)
+        /// <summary>判断事件是否来自粗细面板内部。</summary>
+        private bool IsInsideWidthPanel(object source)
         {
             var node = source as DependencyObject;
-            object child = WidthPopup.Child;
             while (node != null)
             {
-                if (ReferenceEquals(node, child) || ReferenceEquals(node, WidthPopup)) return true;
+                if (ReferenceEquals(node, WidthPanel)) return true;
 
                 DependencyObject parent = null;
                 try { parent = VisualTreeHelper.GetParent(node); } catch { }
                 if (parent == null) parent = LogicalTreeHelper.GetParent(node);
                 node = parent;
             }
-            return false;
+            return WidthPanel.IsMouseOver;
         }
 
         // 长按防误触 ---------------------------------------------------------
@@ -1246,16 +1259,16 @@ namespace PPTService.Next.Overlay.UI
             StopFrameSampling();
             if (_reloadTimer != null) _reloadTimer.Stop();
             _pendingSlideIndex = 0;
-            if (WidthPopup != null) WidthPopup.IsOpen = false;
+            if (WidthPanel != null) WidthPanel.Visibility = Visibility.Collapsed;
             SaveCurrentPage();
             try { _session.SetPointer(PointerMode.None); } catch { }
         }
 
         public void HandleKey(KeyEventArgs e)
         {
-            if (e.Key == Key.Escape && WidthPopup.IsOpen)
+            if (e.Key == Key.Escape && WidthPanel.Visibility == Visibility.Visible)
             {
-                WidthPopup.IsOpen = false;
+                CloseWidthPopup();
                 e.Handled = true;
                 return;
             }
@@ -1276,9 +1289,9 @@ namespace PPTService.Next.Overlay.UI
         /// </summary>
         public void HandleVkKey(int vk, bool ctrl)
         {
-            if (vk == 0x1B && WidthPopup.IsOpen)
+            if (vk == 0x1B && WidthPanel.Visibility == Visibility.Visible)
             {
-                WidthPopup.IsOpen = false;
+                CloseWidthPopup();
                 return;
             }
 
