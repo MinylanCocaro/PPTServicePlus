@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Media;
 
 namespace PPTService.Next.Overlay.Services
 {
@@ -16,6 +18,46 @@ namespace PPTService.Next.Overlay.Services
 
         /// <summary>小于这个长度（画布坐标）的笔画按“打点”处理，画成圆点。</summary>
         public const double DotLength = 2.0;
+
+        /// <summary>
+        /// 短于这个长度按“短笔画”处理：画成圆头粗线。
+        /// 否则 perfect-freehand 的起收笔 taper 会在这么短的距离里收成一个菱形。
+        /// </summary>
+        public static double ShortLength(double width)
+        {
+            return Math.Max(12, Math.Max(1, width) * 1.8);
+        }
+
+        /// <summary>
+        /// 圆头粗线几何：两端半圆 + 中间矩形。长度接近 0 时就是一个圆点。
+        /// </summary>
+        public static Geometry BuildShortStroke(Point a, Point b, double width)
+        {
+            double r = Math.Max(0.5, width / 2);
+            Vector d = b - a;
+            if (d.Length < 0.01)
+            {
+                var dot = new EllipseGeometry(a, r, r);
+                dot.Freeze();
+                return dot;
+            }
+
+            d.Normalize();
+            var n = new Vector(-d.Y, d.X) * r;
+            Point a1 = a + n, b1 = b + n, b2 = b - n, a2 = a - n;
+
+            var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
+            using (StreamGeometryContext context = geometry.Open())
+            {
+                context.BeginFigure(a1, true, true);
+                context.LineTo(b1, true, false);
+                context.ArcTo(b2, new Size(r, r), 0, false, SweepDirection.Clockwise, true, false);
+                context.LineTo(a2, true, false);
+                context.ArcTo(a1, new Size(r, r), 0, false, SweepDirection.Clockwise, true, false);
+            }
+            geometry.Freeze();
+            return geometry;
+        }
 
         /// <summary>笔画总长度，用来判断打点和短笔画的笔锋衰减。</summary>
         public static double PathLength(IList<PerfectFreehand.InputPoint> points)

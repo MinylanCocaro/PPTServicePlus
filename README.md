@@ -106,7 +106,7 @@ flowchart LR
 
 ### 方式二：便携版
 
-1. 下载并解压 `PPTService+.Portable.zip` 到固定目录（不要放在临时目录），目录里应能看到 `PPTService+.exe`、`PPTService+.AddIn.dll` 和 `scripts\` 文件夹；仓库内的 [prebuilt/win-x64](prebuilt/win-x64) 就是同一份内容，可直接运行；
+1. 把仓库内 [prebuilt/win-x64](prebuilt/win-x64) 整个目录复制到固定位置（不要放在临时目录），目录里应能看到 `PPTService+.exe`、`PPTService+.AddIn.dll` 和 `scripts\` 文件夹；
 2. 直接运行 `PPTService+.exe`，托盘会出现图标；
 3. 若需要 PowerPoint 功能区入口，以管理员身份打开 PowerShell，在解压目录下运行：
 
@@ -250,7 +250,6 @@ makensis installer\PPTService.Next.nsi
 输出：
 
 - `release\PPTService+.Setup.exe`
-- `release\PPTService+.Portable.zip`
 
 ## 常见问题
 

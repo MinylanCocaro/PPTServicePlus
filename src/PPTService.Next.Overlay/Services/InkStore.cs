@@ -121,12 +121,14 @@ namespace PPTService.Next.Overlay.Services
             var brush = new SolidColorBrush(color);
             brush.Freeze();
 
-            // 打点：长度几乎为 0，画成和屏幕上一致的圆点。
-            if (length < InkStrokeStyle.DotLength && stroke.StylusPoints.Count > 0)
+            // 打点/短笔画：和屏幕一致，导出成圆头粗线。
+            if (length < InkStrokeStyle.ShortLength(attributes.Width) && stroke.StylusPoints.Count > 0)
             {
                 StylusPoint first = stroke.StylusPoints[0];
-                double diameter = Math.Max(1, attributes.Width);
-                dc.DrawEllipse(brush, null, new Point(first.X, first.Y), diameter / 2, diameter / 2);
+                StylusPoint lastPoint = stroke.StylusPoints[stroke.StylusPoints.Count - 1];
+                Geometry shortGeometry = InkStrokeStyle.BuildShortStroke(
+                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y), attributes.Width);
+                dc.DrawGeometry(brush, null, shortGeometry);
                 return;
             }
 

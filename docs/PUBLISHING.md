@@ -50,9 +50,8 @@ git tag -f -a v1.6.1 -m "PPTService+ 1.6.1"
 | 文件 | 说明 |
 | --- | --- |
 | `PPTService+.Setup.exe` | NSIS 安装包（内置 .NET 4.8） |
-| `PPTService+.Portable.zip` | 便携版 |
 | `PPTService+.Source.zip` | `git archive` 生成的源码包（只含被 Git 跟踪的文件） |
-| `SHA256SUMS.txt` | 上面三个文件的 SHA-256 |
+| `SHA256SUMS.txt` | 上面两个文件的 SHA-256 |
 
 生成源码包与校验和：
 
@@ -61,14 +60,14 @@ git archive --format=zip --prefix=ppt-service-plus-1.6.1/ \
   -o "release/PPTService+.Source.zip" HEAD
 
 cd release
-sha256sum "PPTService+.Setup.exe" "PPTService+.Portable.zip" "PPTService+.Source.zip" > SHA256SUMS.txt
+sha256sum "PPTService+.Setup.exe" "PPTService+.Source.zip" > SHA256SUMS.txt
 ```
 
 Windows PowerShell：
 
 ```powershell
 git archive --format=zip --prefix=ppt-service-plus-1.6.1/ -o "release\PPTService+.Source.zip" HEAD
-Get-FileHash "release\PPTService+.Setup.exe", "release\PPTService+.Portable.zip", "release\PPTService+.Source.zip" -Algorithm SHA256 |
+Get-FileHash "release\PPTService+.Setup.exe", "release\PPTService+.Source.zip" -Algorithm SHA256 |
   ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
   Set-Content "release\SHA256SUMS.txt" -Encoding ascii
 ```
@@ -81,7 +80,7 @@ Get-FileHash "release\PPTService+.Setup.exe", "release\PPTService+.Portable.zip"
 2. 选择标签 `v1.6.1`；
 3. 标题：`PPTService+ 1.6.1`；
 4. 说明可直接使用 [CHANGELOG.md](../CHANGELOG.md) 中 1.6.1 的段落；
-5. 上传四个资产：Setup、Portable、Source、SHA256SUMS；
+5. 上传三个资产：Setup、Source、SHA256SUMS；
 6. 勾选“Set as the latest release”后发布。
 
 建议在 Release 说明中附上：

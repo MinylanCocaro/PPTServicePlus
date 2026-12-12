@@ -81,22 +81,12 @@ makensis installer\PPTService.Next.nsi
 
 > NSIS 可能提示 `warning 8021: 'SetCompress off' encountered`，这是脚本中的压缩设置提示，不影响安装包生成。
 
-## 5. 生成便携包
+## 5. 便携版
+
+不再单独打 zip 包：直接把 `dist\` 目录复制到固定位置即可运行，仓库中的 `prebuilt/win-x64` 就是同一份内容。若需要 PowerPoint 功能区入口，以管理员身份运行：
 
 ```powershell
-Compress-Archive -Path dist\* -DestinationPath release\PPTService+.Portable.zip -Force
-```
-
-Linux：
-
-```bash
-cd dist && zip -9 ../release/PPTService+.Portable.zip *
-```
-
-便携包解压后直接运行 `PPTService+.exe`。若需要 PowerPoint 功能区入口，以管理员身份运行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir "解压目录"
+powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir "目录的完整路径"
 ```
 
 ## 6. 版本号更新

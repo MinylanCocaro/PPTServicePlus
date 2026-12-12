@@ -604,14 +604,13 @@ namespace PPTService.Next.Overlay.UI
 
             double length = InkStrokeStyle.PathLength(points);
 
-            // 打点：长度几乎为 0 的笔画画成一个圆，而不是交给 perfect-freehand。
-            if (length < InkStrokeStyle.DotLength)
+            // 打点/短笔画：画成圆头粗线，避免笔锋在极短距离内收成菱形。
+            if (length < InkStrokeStyle.ShortLength(attributes.Width))
             {
                 StylusPoint first = stroke.StylusPoints[0];
-                double diameter = Math.Max(1, attributes.Width);
-                var dot = new EllipseGeometry(new Point(first.X, first.Y), diameter / 2, diameter / 2);
-                dot.Freeze();
-                path.Data = dot;
+                StylusPoint lastPoint = stroke.StylusPoints[stroke.StylusPoints.Count - 1];
+                path.Data = InkStrokeStyle.BuildShortStroke(
+                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y), attributes.Width);
                 return path;
             }
 
@@ -628,6 +627,17 @@ namespace PPTService.Next.Overlay.UI
             bool highlighter = _mode == ToolMode.Highlighter;
             double width = highlighter ? _settings.HighlighterWidth : _settings.InkWidth;
             double length = InkStrokeStyle.PathLength(_activePoints);
+
+            // 实时预览也走同样的短笔画规则：起笔阶段是个圆点，随距离自然变成笔画。
+            if (length < InkStrokeStyle.ShortLength(width))
+            {
+                PerfectFreehand.InputPoint first = _activePoints[0];
+                PerfectFreehand.InputPoint lastPoint = _activePoints[_activePoints.Count - 1];
+                _activePath.Data = InkStrokeStyle.BuildShortStroke(
+                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y), width);
+                return;
+            }
+
             PerfectFreehand.Options options = InkStrokeStyle.Create(width, highlighter, last, length);
             _activePath.Data = BuildOutlineGeometry(PerfectFreehand.GetStroke(_activePoints, options));
         }
