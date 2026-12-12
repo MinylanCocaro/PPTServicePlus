@@ -28,10 +28,10 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 BrandingText "PPTService+"
 
-VIProductVersion "1.6.0.0"
+VIProductVersion "1.6.1.0"
 VIAddVersionKey "ProductName" "PPTService+"
 VIAddVersionKey "FileDescription" "PPTService+ 安装程序"
-VIAddVersionKey "FileVersion" "1.6.0.0"
+VIAddVersionKey "FileVersion" "1.6.1.0"
 VIAddVersionKey "LegalCopyright" "Copyright (C) 2026"
 
 Icon "..\assets\app.ico"
@@ -241,7 +241,7 @@ Section "主程序（必需）" SecMain
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME}"
-  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "1.6.0.0"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "1.6.1.0"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\${APPEXE}"
   WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "PPTService+"
   WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
