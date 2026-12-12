@@ -8,6 +8,7 @@
 | `PPTService+.AddIn.dll` | PowerPoint COM 加载项，提供功能区“演示”选项卡 |
 | `PPTService+.exe.config` | 运行配置 |
 | `Newtonsoft.Json.dll`、`Office.dll`、`Microsoft.Office.Interop.PowerPoint.dll` | 依赖库 |
+| `libmypaint-0.dll`、`libglib-2.0-0.dll`、`libgobject-2.0-0.dll`、`libintl-8.dll`、`libiconv-2.dll`、`libcharset-1.dll`、`libjson-c-5.dll`、`libpcre2-8-0.dll`、`libffi-8.dll` | “中/英”笔迹的笔刷引擎及其依赖，**必须和 exe 放在同一目录**，缺失时该风格自动退回矢量笔迹 |
 | `*.pdb` | 调试符号，可选 |
 
 ## 使用
