@@ -132,10 +132,10 @@ namespace PPTService.Next.Overlay.Services
             public float Arc;     // 累计弧长，用来决定收笔从哪儿开始收
         }
 
-        /// <summary>笔锋长度（画布像素）：起笔和收笔的过渡都在这段距离内完成。</summary>
-        private float TailLength
+        /// <summary>笔锋长度（画布像素）：起笔和收笔的过渡都在这段距离内完成。越快收得越长。</summary>
+        private float TailLengthFor(float sharp)
         {
-            get { return Math.Max(7f, _baseWidth * 1.8f); }
+            return Math.Max(10f + 16f * sharp, _baseWidth * (1.8f + 2.6f * sharp));
         }
 
         private int _dirtyLeft;
@@ -331,17 +331,16 @@ namespace PPTService.Next.Overlay.Services
             _emitX = x;
             _emitY = y;
 
-            // 起笔形状随速度变化：慢写圆钝、坡道短，快写收成尖、坡道长。
+            // 起笔形状随速度变化：慢写几乎落笔即满宽（圆头），快写从 8% 起、坡道拉到 8 倍笔宽（尖头）。
             float sharp = Sharpness(scale);
-            float startW = 0.60f - 0.46f * sharp;          // 慢 0.60 / 快 0.14
-            float lenMul = 1.1f + 1.3f * sharp;            // 慢 1.1 倍笔宽 / 快 2.4 倍
-            float taperLen = Math.Max(6f, _baseWidth * lenMul);
-            float taper = Math.Min(1f, startW + _travel / taperLen * (1f - startW));
+            float startW = 0.72f - 0.64f * sharp;
+            float startLen = Math.Max(9f, _baseWidth * (2.2f + 2.8f * sharp));
+            float taper = Math.Min(1f, startW + _travel / startLen * (1f - startW));
 
             _queue.Enqueue(new QueuedPoint { X = x, Y = y, Width = scale * taper, Arc = _travel });
 
             // 离开笔尖超过一个笔锋长度的点先画出去，剩下的留到收笔时按尖锋收细。
-            float tail = TailLength;
+            float tail = TailLengthFor(sharp);
             while (_queue.Count > 0 && _travel - _queue.Peek().Arc > tail)
                 Pump(_queue.Dequeue(), 1f);
         }
@@ -403,10 +402,10 @@ namespace PPTService.Next.Overlay.Services
 
             EmitCurve(_curveX, _curveY, _ctrlX, _ctrlY, _rawX, _rawY, _lastScale, _lastScale);
 
-            // 收笔也随速度：慢写圆钝、收得短，快写收成尖、收得长。
+            // 收笔也随速度：慢写几乎不收（圆尾），快写收成 6% 并拉长（尖尾）。
             float sharp = Sharpness(_lastScale);
-            float tailEnd = 0.50f - 0.38f * sharp;            // 慢 0.50 / 快 0.12
-            float tail = TailLength * (0.85f + 0.75f * sharp);
+            float tailEnd = 0.62f - 0.56f * sharp;
+            float tail = TailLengthFor(sharp);
 
             // 太短的一笔（点、短横）整笔都在“笔锋”范围内，不再收尖，否则会细成一根丝。
             bool taperTail = _travel > tail * 2f;
@@ -591,8 +590,9 @@ namespace PPTService.Next.Overlay.Services
             float lockAlpha, float colorize)
         {
             float w = _speedScale * _taperScale;
-            // 档位再细、笔锋再尖，也留 1.2px 直径，收笔处才不会断成虚线。
-            float minW = MinWidthPx * 0.75f / _baseWidth;
+            // 档位再细、笔锋再尖，也留一点直径，收笔处才不会断成虚线；
+            // 但下限要够低，否则“尖头”会被这层保底削成圆头。
+            float minW = MinWidthPx * 0.35f / _baseWidth;
             if (w < minW) w = minW;
 
             // 半径用我们自己的（引擎传进来的是经过默认压感曲线衰减后的值，
