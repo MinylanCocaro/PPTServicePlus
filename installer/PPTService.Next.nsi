@@ -239,6 +239,13 @@ Section "主程序（必需）" SecMain
 
   SetRegView 64
 
+  ; 托盘程序启动后没有主窗口，开始菜单是用户手动拉起它的主要入口。
+  ; 装到 Program Files 属于全机器安装，快捷方式也放到“所有用户”。
+  SetShellVarContext all
+  CreateDirectory "$SMPROGRAMS\PPTService+"
+  CreateShortCut "$SMPROGRAMS\PPTService+\PPTService+.lnk" "$INSTDIR\${APPEXE}" "" "$INSTDIR\${APPEXE}" 0
+  CreateShortCut "$SMPROGRAMS\PPTService+\卸载 PPTService+.lnk" "$INSTDIR\Uninstall.exe"
+
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "1.6.4.0"
@@ -270,6 +277,11 @@ Section "Uninstall"
   DeleteRegValue HKCU "${RUNKEY}" "${RUNVALUE}"
   DeleteRegValue HKCU "${RUNKEY}" "${LEGACY_RUNVALUE}"
   DeleteRegKey HKLM "${UNINSTKEY}"
+
+  SetShellVarContext all
+  Delete "$SMPROGRAMS\PPTService+\PPTService+.lnk"
+  Delete "$SMPROGRAMS\PPTService+\卸载 PPTService+.lnk"
+  RMDir "$SMPROGRAMS\PPTService+"
 
   Delete "$INSTDIR\Uninstall.exe"
   RMDir /r "$INSTDIR"
