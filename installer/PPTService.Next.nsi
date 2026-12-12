@@ -233,29 +233,6 @@ Section "主程序（必需）" SecMain
 
   SetRegView 64
 
-  ; 首次加载超时会被 Office 自动禁用（禁用后必须重启 PowerPoint 才能恢复）。
-  ; 登记到“不要禁用加载项”名单，装完第一次打开就能用。
-  StrCpy $R0 12
-  ${Do}
-    WriteRegDWORD HKCU "Software\Microsoft\Office\$R0.0\PowerPoint\Resiliency\DoNotDisableAddinList" "PPTService.Next.AddIn" 1
-    IntOp $R0 $R0 + 1
-  ${LoopUntil} $R0 > 16
-
-  ; 预编译加载项，缩短首次加载时间，降低被杀毒扫描拖到超时的概率。
-  ${If} ${FileExists} "$WINDIR\Microsoft.NET\Framework64\v4.0.30319\ngen.exe"
-    nsExec::ExecToLog '"$WINDIR\Microsoft.NET\Framework64\v4.0.30319\ngen.exe" install "$INSTDIR\${ADDIN}" /queue:0'
-    Pop $0
-  ${EndIf}
-  ${If} ${FileExists} "$WINDIR\Microsoft.NET\Framework\v4.0.30319\ngen.exe"
-    nsExec::ExecToLog '"$WINDIR\Microsoft.NET\Framework\v4.0.30319\ngen.exe" install "$INSTDIR\${ADDIN}" /queue:0'
-    Pop $0
-  ${EndIf}
-
-  ; Office 预启动会留下没有窗口的后台 POWERPNT.EXE，它会复用旧的加载项列表，
-  ; 导致装完第一次打开 PowerPoint 看不到工具。这里只清掉无窗口的实例。
-  nsExec::ExecToLog 'powershell -NoProfile -Command "Get-Process POWERPNT,wpp -ErrorAction SilentlyContinue | Where-Object { $$_.MainWindowHandle -eq 0 } | Stop-Process -Force"'
-  Pop $0
-
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "1.6.0.0"
@@ -279,13 +256,6 @@ Section "Uninstall"
 
   DeleteRegKey HKCU "${ADDINKEY}"
   DeleteRegKey HKLM "${ADDINKEY}"
-
-  ; 清掉安装时登记的“不要禁用加载项”名单
-  StrCpy $R0 12
-  ${Do}
-    DeleteRegValue HKCU "Software\Microsoft\Office\$R0.0\PowerPoint\Resiliency\DoNotDisableAddinList" "PPTService.Next.AddIn"
-    IntOp $R0 $R0 + 1
-  ${LoopUntil} $R0 > 16
   SetRegView 32
   DeleteRegKey HKLM "${ADDINKEY}"
   SetRegView 64
