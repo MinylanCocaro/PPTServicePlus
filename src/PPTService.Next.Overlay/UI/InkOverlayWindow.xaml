@@ -37,7 +37,7 @@
                  HorizontalAlignment="Center" VerticalAlignment="Bottom"
                  Margin="0,0,0,26">
             <StackPanel Orientation="Horizontal">
-            <!-- 左侧翻页：上一页 / 下一页 -->
+            <!-- 左侧翻页：页码并进胶囊，不再单独占一块 -->
             <Border CornerRadius="16" Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource StrokeStrongBrush}" BorderThickness="1"
                     Padding="4" VerticalAlignment="Center" Margin="0,0,8,0">
@@ -46,6 +46,10 @@
                             Click="Prev_Click" ToolTip="上一页">
                         <Path Data="{StaticResource IconPrev}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
                     </Button>
+                    <Border Width="1" Height="16" Background="{StaticResource StrokeBrush}" Margin="2,0" />
+                    <TextBlock x:Name="PageText" Text="1 / 1" Foreground="{StaticResource TextBrush}"
+                               FontFamily="Consolas" FontSize="12" FontWeight="SemiBold"
+                               TextAlignment="Center" MinWidth="46" VerticalAlignment="Center" />
                     <Border Width="1" Height="16" Background="{StaticResource StrokeBrush}" Margin="2,0" />
                     <Button Style="{StaticResource IconButton}" Width="34" Height="40"
                             Click="Next_Click" ToolTip="下一页">
@@ -128,25 +132,14 @@
                     </Button>
                     <Border Style="{StaticResource SeparatorLine}" />
                     <Button x:Name="BtnMore" Style="{StaticResource IconButton}" Click="More_Click"
-                            Content="&#x22EF;" FontSize="17" ToolTip="更多：笔迹风格（中文 / 中英 / 英文）" />
+                            Content="&#x22EF;" FontSize="17" ToolTip="更多：笔迹风格（中 / 中英）" />
                     <Button Style="{StaticResource IconButton}" Click="Close_Click" ToolTip="关闭批注 (Esc)">
                         <Path Data="{StaticResource IconClose}" Style="{StaticResource ToolIcon}" />
                     </Button>
                 </StackPanel>
             </Border>
 
-            <Border CornerRadius="16" Background="{StaticResource PanelStrongBrush}"
-                    BorderBrush="{StaticResource StrokeStrongBrush}" BorderThickness="1"
-                    Padding="10,5" Margin="8,0" VerticalAlignment="Center">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="28" ShadowDepth="9" Opacity="0.18" Color="#1F2937" />
-                </Border.Effect>
-                <TextBlock x:Name="PageText" Text="1 / 1" Foreground="{StaticResource TextBrush}"
-                           FontFamily="Consolas" FontSize="12" FontWeight="SemiBold"
-                           TextAlignment="Center" MinWidth="52" VerticalAlignment="Center" />
-            </Border>
-
-            <!-- 右侧翻页：上一页 / 下一页 -->
+            <!-- 右侧翻页：同样带页码，左右两边都能一眼看到进度 -->
             <Border CornerRadius="16" Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource StrokeStrongBrush}" BorderThickness="1"
                     Padding="4" VerticalAlignment="Center" Margin="0,0,0,0">
@@ -155,6 +148,10 @@
                             Click="Prev_Click" ToolTip="上一页">
                         <Path Data="{StaticResource IconPrev}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
                     </Button>
+                    <Border Width="1" Height="16" Background="{StaticResource StrokeBrush}" Margin="2,0" />
+                    <TextBlock x:Name="PageTextRight" Text="1 / 1" Foreground="{StaticResource TextBrush}"
+                               FontFamily="Consolas" FontSize="12" FontWeight="SemiBold"
+                               TextAlignment="Center" MinWidth="46" VerticalAlignment="Center" />
                     <Border Width="1" Height="16" Background="{StaticResource StrokeBrush}" Margin="2,0" />
                     <Button Style="{StaticResource IconButton}" Width="34" Height="40"
                             Click="Next_Click" ToolTip="下一页">
@@ -193,7 +190,7 @@
             </StackPanel>
         </Border>
 
-        <!-- 更多：笔迹风格（中文 / 中英 / 英文），与粗细面板同一套“窗口内浮层”逻辑 -->
+        <!-- 更多：笔迹风格（中 / 中英），与粗细面板同一套“窗口内浮层”逻辑 -->
         <Border x:Name="MorePanel" Visibility="Collapsed" Panel.ZIndex="21"
                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,110,92"
                 Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
@@ -204,15 +201,13 @@
             <StackPanel Width="210">
                 <TextBlock Text="笔迹风格" FontSize="12" Foreground="#6B7280" />
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
-                    <ToggleButton x:Name="BtnStyleChinese" Style="{StaticResource ToolToggle}" Content="中文"
-                                  Click="Style_Click" Tag="chinese" Margin="0,0,4,0" ToolTip="毛笔笔锋，中文手写最自然" />
-                    <ToggleButton x:Name="BtnStyleMixed" Style="{StaticResource ToolToggle}" Content="中英"
-                                  Click="Style_Click" Tag="mixed" Margin="0,0,4,0" ToolTip="折角补正，中英混排都好看" />
-                    <ToggleButton x:Name="BtnStyleEnglish" Style="{StaticResource ToolToggle}" Content="英文"
-                                  Click="Style_Click" Tag="english" ToolTip="硬笔直画，英文不软不塌" />
+                    <ToggleButton x:Name="BtnStyleChinese" Style="{StaticResource ToolToggle}" Content="中"
+                                  Click="Style_Click" Tag="chinese" Margin="0,0,6,0" ToolTip="毛笔笔锋，中文手写最自然" />
+                    <ToggleButton x:Name="BtnStyleMixed" Style="{StaticResource ToolToggle}" Content="中/英"
+                                  Click="Style_Click" Tag="mixed" ToolTip="折角补正，中英混排都好看" />
                 </StackPanel>
                 <TextBlock x:Name="StyleHint" FontSize="11" Foreground="#6B7280" TextWrapping="Wrap"
-                           Text="中文：毛笔笔锋；中英：直角补正、笔锋收敛；英文：等宽硬笔，无笔锋。" />
+                           Text="中：毛笔笔锋；中/英：直角补正、笔锋收敛，中英混排都自然。" />
             </StackPanel>
         </Border>
     </Grid>

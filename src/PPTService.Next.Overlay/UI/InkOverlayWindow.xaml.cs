@@ -1006,7 +1006,6 @@ namespace PPTService.Next.Overlay.UI
             if (BtnStyleChinese == null) return;
             BtnStyleChinese.IsChecked = _style == InkStyle.Chinese;
             BtnStyleMixed.IsChecked = _style == InkStyle.Mixed;
-            BtnStyleEnglish.IsChecked = _style == InkStyle.English;
         }
 
         private bool _widthMousePending;
@@ -1308,6 +1307,7 @@ namespace PPTService.Next.Overlay.UI
         private void UpdatePageText()
         {
             PageText.Text = _index + " / " + _session.SlideCount;
+            if (PageTextRight != null) PageTextRight.Text = PageText.Text;
         }
 
         public void HandleSlideChanged(int oneBasedIndex)

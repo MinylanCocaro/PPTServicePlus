@@ -5,12 +5,11 @@ using System.Windows.Media;
 
 namespace PPTService.Next.Overlay.Services
 {
-    /// <summary>笔迹风格：中文（原有毛笔感）/ 中兼英（折角补正、略收敛笔锋）/ 英文（硬笔感）。</summary>
+    /// <summary>笔迹风格：中（原有毛笔感）/ 中英（折角补正、略收敛笔锋）。</summary>
     internal enum InkStyle
     {
         Chinese = 0,
-        Mixed = 1,
-        English = 2
+        Mixed = 1
     }
 
     /// <summary>
@@ -27,14 +26,12 @@ namespace PPTService.Next.Overlay.Services
         public static InkStyle ParseStyle(string value)
         {
             if (string.Equals(value, "mixed", StringComparison.OrdinalIgnoreCase)) return InkStyle.Mixed;
-            if (string.Equals(value, "english", StringComparison.OrdinalIgnoreCase)) return InkStyle.English;
             return InkStyle.Chinese;
         }
 
         public static string StyleKey(InkStyle style)
         {
             if (style == InkStyle.Mixed) return "mixed";
-            if (style == InkStyle.English) return "english";
             return "chinese";
         }
 
@@ -118,7 +115,7 @@ namespace PPTService.Next.Overlay.Services
             switch (style)
             {
                 case InkStyle.Mixed:
-                    // 中兼英：直角补正、笔锋与压感都收一点，中文仍然像毛笔。
+                    // 中/英：直角补正、笔锋与压感都收一点，中文仍然像毛笔。
                     smoothing = 0.45;
                     streamline = 0.32;
                     thinning = 0.45;
@@ -126,18 +123,6 @@ namespace PPTService.Next.Overlay.Services
                     taperScale = 0.55;
                     miter = true;
                     miterLimit = 1.8;
-                    skipLeading = false;
-                    break;
-
-                case InkStyle.English:
-                    // 英文：直线更直、粗细更稳、两端不做笔锋，接近硬笔/白板笔。
-                    smoothing = 0.35;
-                    streamline = 0.18;
-                    thinning = 0.18;
-                    pressureMax = 0.9;
-                    taperScale = 0;
-                    miter = true;
-                    miterLimit = 2.4;
                     skipLeading = false;
                     break;
             }
