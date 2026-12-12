@@ -335,32 +335,38 @@ namespace PPTService.Next.Overlay.UI
 
         private IntPtr OnLowLevelKey(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
+            // 这个回调挂在系统键盘输入链上：抛出去会连带整个系统的输入一起卡顿，
+            // 所以任何异常都在这里吞掉，并原样把按键放行。
+            try
             {
-                int vk = Marshal.ReadInt32(lParam);
-
-                if (_mode == StageMode.None)
+                if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
                 {
-                    // 覆盖层刚关闭的宽限期内继续吞 Esc，防止连按/长按的后续按键
-                    // 落到 PowerPoint 里结束放映；其它按键正常放行。
-                    if (_escGrace && vk == 0x1B) return (IntPtr)1;
-                    return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+                    int vk = Marshal.ReadInt32(lParam);
+
+                    if (_mode == StageMode.None)
+                    {
+                        // 覆盖层刚关闭的宽限期内继续吞 Esc，防止连按/长按的后续按键
+                        // 落到 PowerPoint 里结束放映；其它按键正常放行。
+                        if (_escGrace && vk == 0x1B) return (IntPtr)1;
+                        return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+                    }
+
+                    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                    bool handled = IsStageKey(vk, ctrl);
+
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_mode == StageMode.None) return;
+                        if (vk == 0x1B) RequestClose();
+                        else if ((_mode == StageMode.Ink || _mode == StageMode.Whiteboard) && _ink != null)
+                            _ink.HandleVkKey(vk, ctrl);
+                    }));
+
+                    // 覆盖层自己处理的键直接吞掉，其余按键放行给 WPS。
+                    if (handled) return (IntPtr)1;
                 }
-
-                bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-                bool handled = IsStageKey(vk, ctrl);
-
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (_mode == StageMode.None) return;
-                    if (vk == 0x1B) RequestClose();
-                    else if ((_mode == StageMode.Ink || _mode == StageMode.Whiteboard) && _ink != null)
-                        _ink.HandleVkKey(vk, ctrl);
-                }));
-
-                // 覆盖层自己处理的键直接吞掉，其余按键放行给 WPS。
-                if (handled) return (IntPtr)1;
             }
+            catch { }
             return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         }
 

@@ -65,24 +65,51 @@ namespace PPTService.Next.AddIn
 
         public string GetCustomUI(string ribbonId)
         {
-            AddInLog.Write("GetCustomUI: " + ribbonId);
-            return RibbonXml;
+            try
+            {
+                AddInLog.Write("GetCustomUI: " + ribbonId);
+                return RibbonXml;
+            }
+            catch (Exception ex)
+            {
+                AddInLog.Write("GetCustomUI failed: " + ex);
+                return null;
+            }
         }
 
         // Ribbon callbacks -------------------------------------------------
+        // 这些回调跑在 Office 的 UI 线程上：只做“派发”，不做“启动进程 + 等管道”，
+        // 否则拉起托盘进程时 PowerPoint 界面会卡住几秒，看起来像卡死/崩溃。
         public void OnShowToolbar(object control)
         {
-            OverlayLauncher.Show("show");
+            Launch("show");
         }
 
         public void OnOpenWhiteboard(object control)
         {
-            OverlayLauncher.Show("whiteboard");
+            Launch("whiteboard");
         }
 
         public void OnOpenOverview(object control)
         {
-            OverlayLauncher.Show("overview");
+            Launch("overview");
+        }
+
+        private static void Launch(string command)
+        {
+            try
+            {
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { OverlayLauncher.Show(command); }
+                    catch (Exception ex) { AddInLog.Write("Show(" + command + ") failed: " + ex); }
+                });
+            }
+            catch (Exception ex)
+            {
+                // 派发失败也只记日志：绝不让异常冒回 Office 的 UI 线程。
+                AddInLog.Write("派发命令失败: " + ex);
+            }
         }
 
         private const string RibbonXml =
@@ -150,6 +177,9 @@ namespace PPTService.Next.AddIn
             }
         }
 
+        private static DateTime _lastLaunch = DateTime.MinValue;
+        private static readonly object LaunchGate = new object();
+
         private static void StartOverlay(string args)
         {
             try
@@ -157,6 +187,14 @@ namespace PPTService.Next.AddIn
                 string dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
                 string exe = Path.Combine(dir, "PPTService+.exe");
                 if (!File.Exists(exe)) return;
+
+                // 托盘进程反复崩溃时，每次点击都会拉起一次；限流成 10 秒一次，
+                // 避免“点一下卡一下”的连锁反应，也不影响用户主动重开。
+                lock (LaunchGate)
+                {
+                    if ((DateTime.UtcNow - _lastLaunch).TotalSeconds < 10) return;
+                    _lastLaunch = DateTime.UtcNow;
+                }
 
                 Process.Start(new ProcessStartInfo
                 {
