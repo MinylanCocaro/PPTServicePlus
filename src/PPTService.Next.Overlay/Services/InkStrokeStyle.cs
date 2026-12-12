@@ -51,9 +51,9 @@ namespace PPTService.Next.Overlay.Services
             {
                 context.BeginFigure(a1, true, true);
                 context.LineTo(b1, true, false);
-                context.ArcTo(b2, new Size(r, r), 0, false, SweepDirection.Clockwise, true, false);
+                context.ArcTo(b2, new Size(r, r), 0, false, SweepDirection.Counterclockwise, true, false);
                 context.LineTo(a2, true, false);
-                context.ArcTo(a1, new Size(r, r), 0, false, SweepDirection.Clockwise, true, false);
+                context.ArcTo(a1, new Size(r, r), 0, false, SweepDirection.Counterclockwise, true, false);
             }
             geometry.Freeze();
             return geometry;
