@@ -34,15 +34,27 @@ namespace PPTService.Next.Overlay.Services
 
         public static void SaveStrokes(StrokeCollection strokes, string path)
         {
+            string tempPath = path + ".tmp";
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                using (var stream = File.Create(path))
+                // 先写临时文件，成功关闭流后再原子替换；直接 File.Create 会先截断原文件，
+                // 写到一半崩溃或磁盘满会把整页批注变成 0 字节。
+                using (var stream = File.Create(tempPath))
                     strokes.Save(stream);
+                if (File.Exists(path))
+                    File.Replace(tempPath, path, null);
+                else
+                    File.Move(tempPath, path);
             }
             catch (Exception ex)
             {
                 Log.Error("保存墨迹失败: " + path, ex);
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch { }
             }
         }
 

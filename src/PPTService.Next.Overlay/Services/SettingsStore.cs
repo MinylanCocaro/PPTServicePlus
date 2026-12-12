@@ -76,14 +76,26 @@ namespace PPTService.Next.Overlay.Services
 
         public static void Save()
         {
+            string tempPath = AppPaths.SettingsFile + ".tmp";
             try
             {
                 var json = JsonConvert.SerializeObject(Current, Formatting.Indented);
-                File.WriteAllText(AppPaths.SettingsFile, json);
+                // 先写临时文件，成功后再原子替换；直接覆盖写会把原设置文件先截断，
+                // 写到一半失败时下次启动只能回退默认设置。
+                File.WriteAllText(tempPath, json);
+                if (File.Exists(AppPaths.SettingsFile))
+                    File.Replace(tempPath, AppPaths.SettingsFile, null);
+                else
+                    File.Move(tempPath, AppPaths.SettingsFile);
             }
             catch (Exception ex)
             {
                 Log.Error("保存设置失败", ex);
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch { }
             }
         }
     }

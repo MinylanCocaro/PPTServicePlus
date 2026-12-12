@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using PPTService.Next.Overlay.Services;
 
@@ -36,8 +37,40 @@ namespace PPTService.Next.Overlay
             // 修复被 Office 自动禁用的加载项，避免“装完有时能加载、有时不加载”。
             AddInRepair.Repair();
 
+            // 上次异常退出可能留下写了一半的 .tmp，启动时清掉。
+            AppPaths.CleanupTemp();
+
+            // 全局异常兜底：批注工具崩掉比报错更糟，UI 线程异常记日志后继续运行。
+            DispatcherUnhandledException += (s, args) =>
+            {
+                Log.Error("UI 线程未处理异常", args.Exception);
+                args.Handled = true;
+            };
+
+            // 非 UI 线程异常无法拦截，只记日志，不吞掉。
+            AppDomain.CurrentDomain.UnhandledException += (s, args) =>
+            {
+                Log.Error("未处理异常", args.ExceptionObject as Exception);
+            };
+
+            // 未观察的 Task 异常记日志后标记已观察，避免进程被终结。
+            TaskScheduler.UnobservedTaskException += (s, args) =>
+            {
+                Log.Error("未观察的任务异常", args.Exception);
+                args.SetObserved();
+            };
+
             _controller = new AppController();
-            _controller.Start();
+            try
+            {
+                _controller.Start();
+            }
+            catch (Exception ex)
+            {
+                // 启动失败不能留下没有界面的僵尸进程，记日志后直接退出。
+                Log.Error("启动失败", ex);
+                Shutdown();
+            }
         }
 
         protected override void OnExit(ExitEventArgs e)

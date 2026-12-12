@@ -36,13 +36,33 @@ namespace PPTService.Next.Overlay
         {
             _pipeName = "PPTService.Next.Overlay." + Process.GetCurrentProcess().SessionId;
             _showTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
-            _showTimer.Tick += (s, e) => SyncShowState();
+            _showTimer.Tick += (s, e) =>
+            {
+                try
+                {
+                    SyncShowState();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("同步放映状态失败", ex);
+                }
+            };
 
             // 防误触开启时低频维护防误触层的 z 序：
             // 只有防误触层真的被放映窗口盖住时才重新置顶，避免高频 SetWindowPos
             // 反复改变 z 序造成闪烁。
             _guardZTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-            _guardZTimer.Tick += (s, e) => TickGuard();
+            _guardZTimer.Tick += (s, e) =>
+            {
+                try
+                {
+                    TickGuard();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("维护防误触层失败", ex);
+                }
+            };
         }
 
         public void Start()

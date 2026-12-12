@@ -453,33 +453,42 @@ namespace PPTService.Next.Overlay.UI
             if (_touchEraser) return;
             if (!_drawing && !_erasing) return;
 
-            if (e.LeftButton != MouseButtonState.Pressed)
+            try
             {
-                FinishStroke();
-                return;
-            }
-
-            Point p = e.GetPosition(Ink);
-            // 小幅抖动直接忽略；阈值不宜过大，否则慢写时笔迹会显得断续。
-            if (Math.Abs(p.X - _lastPoint.X) < 0.4 && Math.Abs(p.Y - _lastPoint.Y) < 0.4)
-                return;
-            _lastPoint = p;
-            UpdatePenPressure(e);
-
-            if (_erasing)
-            {
-                if (_mode == ToolMode.Eraser) ShowEraserRing(p);
-                // 不需要每个像素都做命中检测，走一小段查一次，滑动更顺滑。
-                if ((p - _lastErasePoint).Length >= 5)
+                if (e.LeftButton != MouseButtonState.Pressed)
                 {
-                    _lastErasePoint = p;
-                    EraseAt(p);
+                    FinishStroke();
+                    return;
                 }
-                return;
-            }
 
-            if (_activePoints != null)
-                AddActivePoint(p);
+                Point p = e.GetPosition(Ink);
+                // 小幅抖动直接忽略；阈值不宜过大，否则慢写时笔迹会显得断续。
+                if (Math.Abs(p.X - _lastPoint.X) < 0.4 && Math.Abs(p.Y - _lastPoint.Y) < 0.4)
+                    return;
+                _lastPoint = p;
+                UpdatePenPressure(e);
+
+                if (_erasing)
+                {
+                    if (_mode == ToolMode.Eraser) ShowEraserRing(p);
+                    // 不需要每个像素都做命中检测，走一小段查一次，滑动更顺滑。
+                    if ((p - _lastErasePoint).Length >= 5)
+                    {
+                        _lastErasePoint = p;
+                        EraseAt(p);
+                    }
+                    return;
+                }
+
+                if (_activePoints != null)
+                    AddActivePoint(p);
+            }
+            catch (Exception ex)
+            {
+                // 单次移动异常不应该让整页写不了：记录后把笔迹状态复位。
+                Log.Error("笔迹移动处理失败", ex);
+                ResetStrokeState();
+            }
         }
 
         /// <summary>
@@ -726,10 +735,19 @@ namespace PPTService.Next.Overlay.UI
         {
             if (_touchEraser) return;
 
-            // 抬起位置也要算一个采样点：极快的一笔可能只有 Down/Up 两个点。
-            if (_drawing) AddActivePoint(e.GetPosition(Ink));
+            try
+            {
+                // 抬起位置也要算一个采样点：极快的一笔可能只有 Down/Up 两个点。
+                if (_drawing) AddActivePoint(e.GetPosition(Ink));
 
-            FinishStroke();
+                FinishStroke();
+            }
+            catch (Exception ex)
+            {
+                // 提交失败时不能把 _drawing 留在 true，否则后续事件会反复走坏路径。
+                Log.Error("笔迹提交失败", ex);
+                ResetStrokeState();
+            }
             e.Handled = true;
         }
 
@@ -816,6 +834,26 @@ namespace PPTService.Next.Overlay.UI
 
             _erasing = false;
             if (SlideRoot.IsMouseCaptured) SlideRoot.ReleaseMouseCapture();
+        }
+
+        /// <summary>
+        /// 异常兜底：一次性复位所有笔迹相关状态，避免“一次异常后整页再也画不了”。
+        /// 只在 catch 里调用，正常路径仍走 FinishStroke。
+        /// </summary>
+        private void ResetStrokeState()
+        {
+            _drawing = false;
+            _erasing = false;
+            StopFrameSampling();
+            StopMypaintPreview();
+            _activePoints = null;
+            _activeScales = null;
+            _activePath = null;
+            try
+            {
+                if (SlideRoot.IsMouseCaptured) SlideRoot.ReleaseMouseCapture();
+            }
+            catch { }
         }
 
         private void RefreshInkLayer()
@@ -1148,35 +1186,44 @@ namespace PPTService.Next.Overlay.UI
         {
             if (!_touchEraser) return;
 
-            // 手势开始时已经在屏幕上的手指（先落下的那一指）也纳入擦除。
-            if (!_eraserTouches.Contains(e.TouchDevice.Id))
+            try
             {
-                _eraserTouches.Add(e.TouchDevice.Id);
-                try { SlideRoot.CaptureTouch(e.TouchDevice); } catch { }
-            }
-
-            e.Handled = true;
-            double size = TouchEraserSize(e);
-            Point p = e.GetTouchPoint(Ink).Position;
-            _lastPoint = p;
-            _touchEraserSize = size;
-            ShowEraserRing(p, size);
-
-            // 沿移动轨迹补点擦除，快速滑动也不会漏掉笔画。
-            double step = Math.Max(4, size / 5);
-            double dist = (p - _lastErasePoint).Length;
-            if (dist >= step)
-            {
-                int count = (int)(dist / step);
-                for (int i = 1; i <= count; i++)
+                // 手势开始时已经在屏幕上的手指（先落下的那一指）也纳入擦除。
+                if (!_eraserTouches.Contains(e.TouchDevice.Id))
                 {
-                    double t = (double)i * step / dist;
-                    var q = new Point(
-                        _lastErasePoint.X + (p.X - _lastErasePoint.X) * t,
-                        _lastErasePoint.Y + (p.Y - _lastErasePoint.Y) * t);
-                    EraseAt(q, size);
+                    _eraserTouches.Add(e.TouchDevice.Id);
+                    try { SlideRoot.CaptureTouch(e.TouchDevice); } catch { }
                 }
-                _lastErasePoint = p;
+
+                e.Handled = true;
+                double size = TouchEraserSize(e);
+                Point p = e.GetTouchPoint(Ink).Position;
+                _lastPoint = p;
+                _touchEraserSize = size;
+                ShowEraserRing(p, size);
+
+                // 沿移动轨迹补点擦除，快速滑动也不会漏掉笔画。
+                double step = Math.Max(4, size / 5);
+                double dist = (p - _lastErasePoint).Length;
+                if (dist >= step)
+                {
+                    int count = (int)(dist / step);
+                    for (int i = 1; i <= count; i++)
+                    {
+                        double t = (double)i * step / dist;
+                        var q = new Point(
+                            _lastErasePoint.X + (p.X - _lastErasePoint.X) * t,
+                            _lastErasePoint.Y + (p.Y - _lastErasePoint.Y) * t);
+                        EraseAt(q, size);
+                    }
+                    _lastErasePoint = p;
+                }
+            }
+            catch (Exception ex)
+            {
+                // 触摸点或擦除出错时就地复位，避免后续每次触摸都抛异常。
+                Log.Error("触控擦除移动处理失败", ex);
+                ResetStrokeState();
             }
         }
 
@@ -1194,16 +1241,25 @@ namespace PPTService.Next.Overlay.UI
             }
             catch { }
 
-            // 全部手指松开才算结束：结束前一直是橡皮，不会中途回到笔画。
-            if (_activeTouches.Count == 0)
+            try
             {
-                _touchEraser = false;
-                _erasing = false;
-                _eraserTouches.Clear();
-                _last = Ink.Strokes.Clone();
-                SaveCurrentPage();
-                HideEraserRing();
-                Log.Info("触控橡皮结束，回到笔画");
+                // 全部手指松开才算结束：结束前一直是橡皮，不会中途回到笔画。
+                if (_activeTouches.Count == 0)
+                {
+                    _touchEraser = false;
+                    _erasing = false;
+                    _eraserTouches.Clear();
+                    _last = Ink.Strokes.Clone();
+                    SaveCurrentPage();
+                    HideEraserRing();
+                    Log.Info("触控橡皮结束，回到笔画");
+                }
+            }
+            catch (Exception ex)
+            {
+                // 收尾（克隆/保存）失败时也要回到可书写的干净状态。
+                Log.Error("触控擦除结束处理失败", ex);
+                ResetStrokeState();
             }
         }
 

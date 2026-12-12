@@ -34,6 +34,22 @@ namespace PPTService.Next.Overlay.Services
             try { Directory.CreateDirectory(dir); } catch { }
         }
 
+        /// <summary>
+        /// 清理上次异常退出（写临时文件后没来得及替换）残留的 .tmp。
+        /// 正常保存时临时文件会被 File.Replace 消费掉，这里的残留数量很少。
+        /// </summary>
+        public static void CleanupTemp()
+        {
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(Root, "*.tmp", SearchOption.AllDirectories))
+                {
+                    try { File.Delete(file); } catch { }
+                }
+            }
+            catch { }
+        }
+
         public static string ThumbnailDir(string deckKey, string stamp)
         {
             string dir = Path.Combine(Cache, deckKey ?? "unknown",
