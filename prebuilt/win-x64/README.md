@@ -25,4 +25,4 @@ powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir 
 
 - 需要 .NET Framework 4.8（Windows 10 1809 及以上一般已自带）；
 - 支持 PowerPoint 2016+ 与 WPS 演示；
-- 安装包 `PPTService+.Setup.exe` 约 118 MB（内置 .NET Framework 4.8 离线安装），超过 GitHub 单文件 100 MB 限制，因此只发布在 [Releases](https://github.com/MinylanCocaro/PPTServicePlus/releases/latest)。
+- 安装包 `PPTService+.Setup.exe` 约 119 MB（内置 .NET Framework 4.8 离线安装），超过 GitHub 单文件 100 MB 限制，因此只发布在 [Releases](https://github.com/MinylanCocaro/PPTServicePlus/releases/latest)。

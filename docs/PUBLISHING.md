@@ -1,6 +1,6 @@
 # 发布到 GitHub
 
-本仓库已发布在 <https://github.com/MinylanCocaro/PPTServicePlus>（`main` 分支；已推送的标签为 `v1.6.0`、`v1.6.1`、`v1.6.3`、`v1.6.4`，1.6.5 的标签与 Release 按第 5、7 节新建）。下面是从本地推送到 GitHub 并发布 Release 的完整流程，后续发新版本时按此操作。
+本仓库已发布在 <https://github.com/MinylanCocaro/PPTServicePlus>（`main` 分支；已推送的标签为 `v1.6.0`、`v1.6.1`、`v1.6.3`、`v1.6.4`、`v1.6.5`；后续版本的标签与 Release 按第 5、7 节新建）。下面是从本地推送到 GitHub 并发布 Release 的完整流程，后续发新版本时按此操作。
 
 ## 1. 推送源码
 
