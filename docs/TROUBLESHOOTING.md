@@ -113,9 +113,10 @@ powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir 
 
 | 显示 | 含义 | 处理 |
 | --- | --- | --- |
-| `引擎：libmypaint 位图笔刷（当前生效）` | 正常 | — |
-| `libmypaint 未加载，已退回矢量轮廓` | 目录里缺运行库 | 确认 `libmypaint-0.dll`、`libglib-2.0-0.dll` 等 9 个 DLL 与 `PPTService+.exe` 同目录；便携版重新解压，安装包装一遍 |
-| `引擎：perfect-freehand 矢量轮廓` | 当前选的是“中”风格 | “中”本来就没有速度分档，切到“中/英”才有三档粗细 |
+| `引擎：perfect-freehand 矢量轮廓（三档速度宽度）` | 当前是“中/英”，正常 | — |
+| `引擎：perfect-freehand 矢量轮廓` | 当前是“中”风格 | “中”是毛笔风格，本来就没有速度分档；切到“中/英”才有三档粗细 |
+
+> 1.6.5 起两种风格都走 perfect-freehand 矢量轮廓，不再加载 libmypaint；目录里缺少那 9 个运行库 DLL 也不会影响笔迹。
 
 其他可能：
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Windows;
@@ -39,9 +39,12 @@ namespace PPTService.Next.Overlay.UI
         private long _lastSampleTicks;
         private Point _lastSpeedPoint;
         private float _speedScale = 1f;
+        // 换档限速用的累计距离：每走 1px 才允许笔宽变化约 1.2%。
+        private double _scaleTravel;
         private double _smoothSpeed;
         private int _speedBand = 1;
-        private float _penPressure = 0.5f;
+        // 触摸屏压感笔：平滑后的压力，只轻微影响笔宽，且不会细过 75%。
+        private float _penPressure = 1f;
         private bool _penHasPressure;
         private ShapePath _activePath;
         private readonly Dictionary<Stroke, UIElement> _inkPaths = new Dictionary<Stroke, UIElement>();
@@ -357,6 +360,7 @@ namespace PPTService.Next.Overlay.UI
         private void Surface_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             _penHasPressure = false;
+            _penPressure = 1f;
             UpdatePenPressure(e);
 
             // 这一下如果只是用来收起粗细弹层，就不落笔。
@@ -400,13 +404,16 @@ namespace PPTService.Next.Overlay.UI
             // perfect-freehand：实时把轨迹点转成一圈轮廓，由 InkLayer 填充。
             _drawing = true;
             _historyPushed = false;
+            // 落笔时还没有速度数据：从中档偏细起步，避免起笔处鼓出一个圆疙瘩。
+            float startScale = MypaintPainter.EncodeWidthScale(0.62f);
             _activePoints = new List<PerfectFreehand.InputPoint>
             {
-                new PerfectFreehand.InputPoint(p.X, p.Y, 0.5)
+                new PerfectFreehand.InputPoint(p.X, p.Y,
+                    InkStrokeStyle.VectorPressure(startScale, _settings.InkWidth, _style))
             };
-            // 落笔时还没有速度数据：从中档偏细起步，避免起笔处鼓出一个圆疙瘩。
-            _activeScales = new List<float> { MypaintPainter.EncodeWidthScale(0.62f) };
+            _activeScales = new List<float> { startScale };
             _speedScale = 0.62f;
+            _scaleTravel = 0;
             _smoothSpeed = 0.30;
             _speedBand = 1;
             _lastSpeedPoint = p;
@@ -503,16 +510,23 @@ namespace PPTService.Next.Overlay.UI
                 if (Math.Abs(p.X - last.X) < 0.25 && Math.Abs(p.Y - last.Y) < 0.25) return;
             }
 
-            _activePoints.Add(new PerfectFreehand.InputPoint(p.X, p.Y, 0.5));
+            // 先算速度档位，再把这档的笔宽系数当作该点的轮廓半径；
+            // 三档宽度逐点写进轨迹，实时预览与松手后的重绘一致。
             float width = TrackSpeed(p);
+            _activePoints.Add(new PerfectFreehand.InputPoint(p.X, p.Y,
+                InkStrokeStyle.VectorPressure(width, _settings.InkWidth, _style)));
             if (_activeScales != null) _activeScales.Add(width);
             if (_mpPainter != null) FeedMypaint(p, width);
             else UpdateActivePath(false);
         }
 
         /// <summary>
-        /// 压感笔：读当前压力。鼠标/触摸没有压感，返回并继续用速度估算。
-        /// 希沃的“板书美化”就是压强控粗细，比速度更接近真实笔锋。
+        /// 按真实时间算书写速度（px/ms），自动判定“慢/中/快”三档，再编码成能存进笔画的值。
+        /// 时间只在这里用：结果逐点存进笔画，回放、导出、重开文件都直接读这份数据，
+        /// 所以不会出现“写的时候一种粗细、松手后另一种”。
+        /// </summary>
+        /// <summary>
+        /// 读取触摸屏压感笔的压力并做平滑；压力只做轻微笔宽修正，不参与三档判定。
         /// </summary>
         private void UpdatePenPressure(MouseEventArgs e)
         {
@@ -526,7 +540,7 @@ namespace PPTService.Next.Overlay.UI
                 float value = points[points.Count - 1].PressureFactor;
                 if (float.IsNaN(value)) return;
                 _penHasPressure = true;
-                _penPressure = Math.Max(0f, Math.Min(1f, value));
+                _penPressure += (Math.Max(0f, Math.Min(1f, value)) - _penPressure) * 0.3f;
             }
             catch (Exception)
             {
@@ -534,11 +548,6 @@ namespace PPTService.Next.Overlay.UI
             }
         }
 
-        /// <summary>
-        /// 按真实时间算书写速度（px/ms），自动判定“慢/中/快”三档，再编码成能存进笔画的值。
-        /// 时间只在这里用：结果逐点存进笔画，回放、导出、重开文件都直接读这份数据，
-        /// 所以不会出现“写的时候一种粗细、松手后另一种”。
-        /// </summary>
         private float TrackSpeed(Point p)
         {
             double dist = (p - _lastSpeedPoint).Length;
@@ -565,24 +574,32 @@ namespace PPTService.Next.Overlay.UI
                 // 落在纸面上就是“颗粒感”。
                 _smoothSpeed += (speed - _smoothSpeed) * 0.28;
                 _speedBand = ClassifyBand(_smoothSpeed, _speedBand);
+                // 只累计有效采样（≥1px）的距离，避免亚像素抖动被重复计入。
+                _scaleTravel += dist;
             }
 
             float target = MypaintPainter.BandWidthScale(_speedBand);
 
-            // 压感笔：轻按也收细，但只往“更细”的方向合并——
-            // 压感恒定的设备不会因此变粗变细，快慢的分档仍然在。
+            // 触摸屏压感笔：轻按轻微收细，但压到 0 也只到 75%，
+            // 提笔瞬间压力掉下去也不会把收笔压成尖锋；鼠标没有压感，不受影响。
             if (_penHasPressure)
-                target = Math.Min(target, 0.35f + 0.65f * _penPressure);
+                target = Math.Min(target, 0.75f + 0.25f * _penPressure);
 
             // 换档过渡 ~28ms：档位是分明的，但笔画上不会出现硬台阶。
             double k = 1 - Math.Exp(-dtMs / 28.0);
             float next = _speedScale + (float)((target - _speedScale) * k);
-            // 逐点限速：单点最多变化 3.5%，换档时宽度沿笔画爬升而不是一步跳到位，
-            // 这样就不会在慢写的中段留下明显的“串珠”。
-            const float MaxStepPerPoint = 0.035f;
-            if (next > _speedScale + MaxStepPerPoint) next = _speedScale + MaxStepPerPoint;
-            else if (next < _speedScale - MaxStepPerPoint) next = _speedScale - MaxStepPerPoint;
-            _speedScale = next;
+
+            // 换档限速按“走过的距离”算，而不是按采样点：高采样率时相邻点只差 1px，
+            // 按点限速会让十几个像素就把笔画收成尖锋。现在约每像素最多变 1.2%，
+            // 慢↔快整档（42%）至少铺开约 35px，收笔是缓坡而不是尖刺。
+            float maxStep = (float)(_scaleTravel * 0.012);
+            if (maxStep > 0.035f) maxStep = 0.035f;
+
+            float delta = next - _speedScale;
+            if (delta > maxStep) delta = maxStep;
+            else if (delta < -maxStep) delta = -maxStep;
+            _speedScale += delta;
+            _scaleTravel = Math.Max(0, _scaleTravel - Math.Abs(delta) / 0.012);
             return MypaintPainter.EncodeWidthScale(_speedScale);
         }
 
@@ -944,8 +961,9 @@ namespace PPTService.Next.Overlay.UI
 
             var points = new List<PerfectFreehand.InputPoint>();
             foreach (StylusPoint p in stroke.StylusPoints)
-                // 压感字段现在是“中/英”的笔宽编码，perfect-freehand 不吃它，固定 0.5。
-                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, 0.5));
+                // 压感字段是“中/英”的逐点笔宽系数，换算回轮廓半径。
+                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y,
+                    InkStrokeStyle.VectorPressure(p.PressureFactor, attributes.Width, _style)));
 
             double length = InkStrokeStyle.PathLength(points);
 
@@ -955,7 +973,8 @@ namespace PPTService.Next.Overlay.UI
                 StylusPoint first = stroke.StylusPoints[0];
                 StylusPoint lastPoint = stroke.StylusPoints[stroke.StylusPoints.Count - 1];
                 path.Data = InkStrokeStyle.BuildShortStroke(
-                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y), attributes.Width);
+                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y),
+                    InkStrokeStyle.ShortStrokeWidth(attributes.Width, _style, attributes.IsHighlighter));
                 return path;
             }
 
@@ -980,7 +999,8 @@ namespace PPTService.Next.Overlay.UI
                 PerfectFreehand.InputPoint first = _activePoints[0];
                 PerfectFreehand.InputPoint lastPoint = _activePoints[_activePoints.Count - 1];
                 _activePath.Data = InkStrokeStyle.BuildShortStroke(
-                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y), width);
+                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y),
+                    InkStrokeStyle.ShortStrokeWidth(width, _style, highlighter));
                 return;
             }
 
@@ -1374,20 +1394,15 @@ namespace PPTService.Next.Overlay.UI
         }
 
         /// <summary>
-        /// 面板底部那行显示的是“当前风格正在用的引擎”，不是全局能力：
-        /// 中走 perfect-freehand 矢量轮廓，中/英才走 libmypaint 位图笔刷。
+        /// 面板底部那行显示“当前风格正在用的引擎”：两种风格都走 perfect-freehand 矢量轮廓，
+        /// “中/英”在此基础上加三档速度宽度和直角补角。
         /// </summary>
         private void UpdateEngineText()
         {
             if (EngineText == null) return;
-            if (_style == InkStyle.Chinese)
-            {
-                EngineText.Text = "引擎：perfect-freehand 矢量轮廓";
-                return;
-            }
-            EngineText.Text = MypaintPainter.IsSupported
-                ? "引擎：libmypaint 位图笔刷"
-                : "引擎：libmypaint 未加载，已退回矢量轮廓";
+            EngineText.Text = _style == InkStyle.Mixed
+                ? "引擎：perfect-freehand 矢量轮廓（三档速度宽度）"
+                : "引擎：perfect-freehand 矢量轮廓";
         }
 
         private bool _widthMousePending;

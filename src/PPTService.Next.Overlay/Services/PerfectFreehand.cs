@@ -45,6 +45,9 @@ namespace PPTService.Next.Overlay.Services
             public double MiterLimit = 2.0;
             /// <summary>是否丢弃“累计长度不足一个笔宽”的起笔点（上游默认行为）。</summary>
             public bool SkipLeadingLength = true;
+
+            /// <summary>笔锋最细保留的半径比例：0=收到尖点；大于 0 时收成一个圆润的笔尖。</summary>
+            public double TaperFloor;
         }
 
         internal struct InputPoint
@@ -297,7 +300,12 @@ namespace PPTService.Next.Overlay.Services
                     ? TaperEndEase((totalLength - runningLength) / taperEnd)
                     : 1;
 
-                radius = Math.Max(MinRadius, radius * Math.Min(taperStartStrength, taperEndStrength));
+                // 笔锋最细保留 TaperFloor 的半径，收成一个圆润的笔尖而不是尖刺。
+                double taperStrength = Math.Min(taperStartStrength, taperEndStrength);
+                if (taperStrength < 1 && options.TaperFloor > 0)
+                    taperStrength = options.TaperFloor + (1 - options.TaperFloor) * taperStrength;
+
+                radius = Math.Max(MinRadius, radius * taperStrength);
 
                 Vec nextVector = !isLastPoint ? points[i + 1].Vector : vector;
                 double nextDpr = !isLastPoint ? Vec.Dot(vector, nextVector) : 1.0;
@@ -418,11 +426,19 @@ namespace PPTService.Next.Overlay.Services
                     else if (leftPts.Count > 0 && rightPts.Count > 0)
                         startCap.AddRange(DrawFlatStartCap(firstPoint, leftPts[0], rightPts[0]));
                 }
+                else if (options.TaperFloor > 0 && options.StartCap && rightPts.Count > 0)
+                {
+                    // 笔锋保留了最小半径：补一个圆头，起笔不会变成平切口。
+                    startCap.AddRange(DrawRoundStartCap(firstPoint, rightPts[0], StartCapSegments));
+                }
 
                 Vec direction = Vec.Per(-points[points.Count - 1].Vector);
                 if (taperEnd > 0)
                 {
-                    endCap.Add(lastPoint);
+                    if (options.TaperFloor > 0 && options.EndCap)
+                        endCap.AddRange(DrawRoundEndCap(lastPoint, direction, radius, EndCapSegments));
+                    else
+                        endCap.Add(lastPoint);
                 }
                 else if (options.EndCap)
                 {

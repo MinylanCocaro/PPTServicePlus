@@ -382,14 +382,19 @@ namespace PPTService.Next.Overlay.Services
         }
 
         /// <summary>编码值 → 笔宽系数；细笔缩得再狠也留 1.6px 直径，否则会看不见。</summary>
-        private float DecodeWidthScale(float pressure)
+        public static float DecodeWidthScaleValue(float pressure, float baseWidth)
         {
             if (float.IsNaN(pressure)) return 1f;
             float t = (pressure - 0.5f) * 2f;
             if (t < 0) t = 0;
             if (t > 1) t = 1;
-            float thin = Math.Max(WidthMinScale, Math.Min(1f, MinWidthPx / _baseWidth));
+            float thin = Math.Max(WidthMinScale, Math.Min(1f, MinWidthPx / Math.Max(1f, baseWidth)));
             return 1f - (1f - thin) * t;
+        }
+
+        private float DecodeWidthScale(float pressure)
+        {
+            return DecodeWidthScaleValue(pressure, _baseWidth);
         }
 
         /// <summary>

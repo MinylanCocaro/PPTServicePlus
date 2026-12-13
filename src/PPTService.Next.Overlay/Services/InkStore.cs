@@ -126,10 +126,11 @@ namespace PPTService.Next.Overlay.Services
                 ? Color.FromArgb(0x88, c.R, c.G, c.B)
                 : Color.FromRgb(c.R, c.G, c.B);
 
-            // “中/英”的画笔笔迹由 libmypaint 生成，导出必须和屏幕用同一套渲染。
+            InkStyle style = InkStrokeStyle.ParseStyle(SettingsStore.Current.InkStyle);
+
+            // “中/英”的画笔笔迹已经切回矢量轮廓，压感字段里存的是逐点笔宽系数。
             Rect mypaintBounds;
-            BitmapSource mypaint = MypaintInkImage.RenderStroke(stroke,
-                InkStrokeStyle.ParseStyle(SettingsStore.Current.InkStyle), out mypaintBounds);
+            BitmapSource mypaint = MypaintInkImage.RenderStroke(stroke, style, out mypaintBounds);
             if (mypaint != null)
             {
                 dc.DrawImage(mypaint, mypaintBounds);
@@ -138,8 +139,8 @@ namespace PPTService.Next.Overlay.Services
 
             var points = new List<PerfectFreehand.InputPoint>();
             foreach (StylusPoint p in stroke.StylusPoints)
-                // 压感字段现在是“中/英”的笔宽编码，perfect-freehand 不吃它，固定 0.5。
-                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y, 0.5));
+                points.Add(new PerfectFreehand.InputPoint(p.X, p.Y,
+                    InkStrokeStyle.VectorPressure(p.PressureFactor, attributes.Width, style)));
 
             double length = InkStrokeStyle.PathLength(points);
             var brush = new SolidColorBrush(color);
@@ -151,7 +152,8 @@ namespace PPTService.Next.Overlay.Services
                 StylusPoint first = stroke.StylusPoints[0];
                 StylusPoint lastPoint = stroke.StylusPoints[stroke.StylusPoints.Count - 1];
                 Geometry shortGeometry = InkStrokeStyle.BuildShortStroke(
-                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y), attributes.Width);
+                    new Point(first.X, first.Y), new Point(lastPoint.X, lastPoint.Y),
+                    InkStrokeStyle.ShortStrokeWidth(attributes.Width, style, attributes.IsHighlighter));
                 dc.DrawGeometry(brush, null, shortGeometry);
                 return;
             }

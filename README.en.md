@@ -6,14 +6,14 @@
 
 PPTService+ is a Windows presentation companion for **PowerPoint** and **WPS Presentation**. It shows a floating toolbar during a slideshow and adds freehand annotation, a whiteboard, slide overview, page navigation, click-through protection, and a three-finger eraser.
 
-> Version 1.6.4. The public product name, executable and install directory are `PPTService+`. Source folders, namespaces and the local data directory keep the historical `PPTService.Next` name for upgrade and annotation compatibility.
+> Version 1.6.5. The public product name, executable and install directory are `PPTService+`. Source folders, namespaces and the local data directory keep the historical `PPTService.Next` name for upgrade and annotation compatibility.
 
 > **Maintenance note**: This project is maintained by an individual in their spare time. Under special circumstances, further updates may not be possible due to limited developer time. Apologies in advance.
 
 ## Highlights
 
-- **Two ink styles** — “中” is a [perfect-freehand](https://github.com/steveruizok/perfect-freehand) port drawn as filled outlines, so sharp turns and C/G shapes never break; “中/英” is a hard-tipped pen rendered by the bundled libmypaint brush engine, with round caps and no bitten-off corners.
-- **Speed-aware width (中/英)** — slow / medium / fast writing is recognised on the fly and mapped to three fixed widths (1 : 0.66 : 0.34), plus entry taper and a sharp exit. Width is encoded per point, so live preview, redraw and PNG export are identical.
+- **Two ink styles** — both use a [perfect-freehand](https://github.com/steveruizok/perfect-freehand) port drawn as filled outlines, so sharp turns and C/G shapes never break. “中” keeps a brush-like entry/exit taper; “中/英” is the hard-pen setup: only a light tip with a radius floor (never a needle), mitred 90° corners, and three speed bands.
+- **Speed-aware width (中/英)** — slow / medium / fast writing maps to roughly 82% / 60% / 40% of the chosen width and blends over distance, so the change is a ramp rather than a step. A touchscreen pen only trims the width slightly (never below 75%), so the pressure drop when lifting cannot sharpen the stroke end.
 - **Brush-like finish (中)** — entry/exit taper, simulated speed pressure and softer tips for thick pens; the highlighter stays uniform, translucent and taper-free in both styles.
 - **Annotation tools** — pen, highlighter, eraser, 7 colors, preset and custom widths (1–40 px), undo/redo, clear, PNG export.
 - **Whiteboard** — covers the current slide without changing slides; boards and slide ink are stored separately.
@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File scripts\register-addin.ps1 -InstallDir 
 
 WPS Presentation does not need add-in registration; keep the tray process running.
 
-> Keep the whole folder together: `PPTService+.exe` loads 9 bundled libmypaint DLLs (`libmypaint-0.dll`, `libglib-2.0-0.dll`, …) from its own directory. Copying the exe alone drops the 中/英 brush engine and silently falls back to vector outlines.
+> Keep the whole folder together. The package still ships 9 libmypaint DLLs (`libmypaint-0.dll`, `libglib-2.0-0.dll`, …) used by 1.6.4 and earlier; the current build renders 中/英 with vector outlines and no longer loads them, but the release layout expects the files to stay in place.
 
 ## Usage
 
@@ -51,7 +51,7 @@ The toolbar appears when a slideshow starts: pen / highlighter / eraser, whitebo
 | `Esc` | Close the topmost popup; press again to leave annotation |
 | Three-finger touch, or a large palm contact | Eraser |
 
-Below the style switch a status line reports the ink engine: `引擎：libmypaint 位图笔刷（当前生效）` means the native brush is loaded; `引擎：矢量回退（libmypaint 未加载）` means the DLLs are missing and 中/英 fell back to outlines.
+Below the style switch a status line reports the ink engine: `引擎：perfect-freehand 矢量轮廓（三档速度宽度）` for 中/英, or `引擎：perfect-freehand 矢量轮廓` for 中. Both styles use the same vector outline renderer; 中/英 adds the three-band speed width, a light tip radius floor and mitred corners.
 
 Full usage notes are available in Chinese: [docs/USAGE.md](docs/USAGE.md).
 
@@ -86,5 +86,5 @@ GNU General Public License v3.0 — see [LICENSE](LICENSE). Third-party notices 
 ## Acknowledgements
 
 - [perfect-freehand](https://github.com/steveruizok/perfect-freehand) by Steve Ruiz (MIT) for the stroke outline algorithm.
-- [libmypaint](https://github.com/mypaint/libmypaint) (ISC) for the brush engine behind the 中/英 style; the 9 bundled runtime DLLs include LGPL-2.1+ GLib components.
+- [libmypaint](https://github.com/mypaint/libmypaint) (ISC) powered the 中/英 brush engine up to 1.6.4; its 9 runtime DLLs (including LGPL-2.1+ GLib components) are still bundled, while the current build renders 中/英 as vector outlines.
 - [Ink-Canvas](https://github.com/WXRIW/Ink-Canvas) (GPL-3.0) as an early reference for annotation interactions.

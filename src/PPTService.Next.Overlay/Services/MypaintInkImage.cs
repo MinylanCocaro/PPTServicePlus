@@ -24,7 +24,9 @@ namespace PPTService.Next.Overlay.Services
         /// <summary>“中/英”风格下的画笔走 libmypaint；荧光笔仍是矢量半透明。</summary>
         public static bool Applies(InkStyle style, bool highlighter)
         {
-            return style == InkStyle.Mixed && !highlighter && MypaintPainter.IsSupported;
+            // 测试项：把“中/英”切到“中”的 perfect-freehand 矢量轮廓，
+            // 暂时不再走 libmypaint 位图；改回 true 即可恢复。
+            return false;
         }
 
         public static List<MypaintSample> ToSamples(Stroke stroke)

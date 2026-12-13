@@ -80,6 +80,16 @@ namespace PPTService.Next.Overlay.Services
             return geometry;
         }
 
+        /// <summary>
+        /// 打点/极短笔画没有可信的速度数据，按慢速档画，避免比慢写笔画还粗。
+        /// “中”与荧光笔保持原宽度。
+        /// </summary>
+        public static double ShortStrokeWidth(double width, InkStyle style, bool highlighter)
+        {
+            if (highlighter || style != InkStyle.Mixed) return width;
+            return width * MypaintPainter.BandWidthScale(0);
+        }
+
         /// <summary>笔画总长度，用来判断打点和短笔画的笔锋衰减。</summary>
         public static double PathLength(IList<PerfectFreehand.InputPoint> points)
         {
@@ -92,6 +102,18 @@ namespace PPTService.Next.Overlay.Services
                 length += Math.Sqrt(dx * dx + dy * dy);
             }
             return length;
+        }
+
+        /// <summary>
+        /// “中/英”把逐点笔宽系数编码在压感字段里（0.5=满宽，1=最细）；
+        /// 矢量轮廓用它换算成 perfect-freehand 的输入压力（0.5=满宽，1=最粗）。
+        /// 轮廓的 thinning 取 1，半径正好等于“笔宽 × 系数 / 2”，三档宽度是精确值。
+        /// </summary>
+        public static float VectorPressure(float encodedScale, double width, InkStyle style)
+        {
+            if (style != InkStyle.Mixed) return 0.5f;
+            float scale = MypaintPainter.DecodeWidthScaleValue(encodedScale, (float)width);
+            return Math.Max(0f, Math.Min(0.5f, scale * 0.5f));
         }
 
         public static PerfectFreehand.Options Create(double width, bool highlighter, bool last,
@@ -117,16 +139,31 @@ namespace PPTService.Next.Overlay.Services
             switch (style)
             {
                 case InkStyle.Mixed:
-                    // 中/英：直角补正、笔锋与压感都收一点，中文仍然像毛笔。
-                    smoothing = 0.45;
-                    streamline = 0.32;
-                    thinning = 0.45;
-                    pressureMax = 0.6;
-                    taperScale = 0.55;
+                    // 测试项：轮廓、折角与“中”一致，只去掉起笔裁剪。
+                    // 笔宽改由速度三档逐点决定，所以关掉模拟压力（见下方 SimulatePressure），
+                    // 并把 thinning 设为 1，让 radius = 笔宽 × 系数 / 2。
+                    thinning = 1.0;
+                    skipLeading = false;
+                    // 直角补角：不开会在 90° 折角处被两侧法线“咬掉”一块，看起来像笔画折断。
                     miter = true;
                     miterLimit = 1.8;
-                    skipLeading = false;
                     break;
+            }
+
+            // “中/英”当前测试版：起收笔留一点点笔尖，笔锋保留最小半径。
+            double startTaper = highlighter
+                ? 0
+                : Math.Max(0.3, size * (0.06 + 0.08 * thick)) * taper * taperScale;
+            double endTaper = highlighter
+                ? 0
+                : Math.Max(0.3, size * (0.10 + 0.14 * thick)) * taper * taperScale;
+            double taperFloor = 0;
+
+            if (style == InkStyle.Mixed)
+            {
+                startTaper = highlighter ? 0 : size * 1.0;
+                endTaper = highlighter ? 0 : size * 1.6;
+                taperFloor = highlighter ? 0 : 0.56;
             }
 
             return new PerfectFreehand.Options
@@ -135,13 +172,15 @@ namespace PPTService.Next.Overlay.Services
                 Thinning = highlighter ? HighlighterThinning : thinning,
                 Smoothing = highlighter ? Smoothing : smoothing,
                 Streamline = highlighter ? Streamline : streamline,
-                SimulatePressure = highlighter ? false : true,
+                // “中”用模拟压力；“中/英”的粗细已经由三档速度逐点给定了。
+                SimulatePressure = !highlighter && style != InkStyle.Mixed,
                 // 慢笔压力封顶：慢写保持基准粗细，快写仍然变细。
                 SimulatedPressureMax = highlighter ? 1.0 : pressureMax,
                 Last = last,
                 // 起笔一点点笔锋，收笔保留一小段 taper；粗笔用更长的笔锋。
-                StartTaper = highlighter ? 0 : Math.Max(0.3, size * (0.06 + 0.08 * thick)) * taper * taperScale,
-                EndTaper = highlighter ? 0 : Math.Max(0.3, size * (0.10 + 0.14 * thick)) * taper * taperScale,
+                StartTaper = startTaper,
+                EndTaper = endTaper,
+                TaperFloor = taperFloor,
                 StartTaperExponent = size > 12 ? 0.65 : 1.0,
                 Miter = !highlighter && miter,
                 MiterLimit = miterLimit,
