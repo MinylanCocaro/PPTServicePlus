@@ -160,41 +160,45 @@
             </StackPanel>
         </Viewbox>
 
-        <!-- 自定义画笔大小：放在窗口内而不是 Popup，
-             避免独立窗口的鼠标捕获/焦点问题（点滑杆就被当成“点外面”关掉）。 -->
-        <Border x:Name="WidthPanel" Visibility="Collapsed" Panel.ZIndex="20"
-                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,92"
-                Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
-                BorderThickness="1" CornerRadius="14" Padding="14,12,14,10">
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#1F2937" />
-            </Border.Effect>
-            <StackPanel Width="210">
-                <TextBlock Text="画笔大小" FontSize="12" Foreground="#6B7280" />
-                <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
-                    <!-- 鼠标点滑杆偶尔会被覆盖层的“点外面收起”吃掉，
-                         所以额外提供 -/+ 两个普通按钮，保证鼠标一定能调。 -->
-                    <Button x:Name="WidthMinus" Style="{StaticResource IconButton}" Width="28" Height="28"
-                            Click="WidthStep_Click" Tag="-1" Content="-" ToolTip="减小 1px" />
-                    <!-- 滑杆自己不做命中测试，由外层透明 Border 接管鼠标：
-                         覆盖层窗口不激活，Thumb 的鼠标捕获在这里不可靠，改成手动跟踪。 -->
-                    <Border x:Name="WidthTrack" Width="130" Height="28" Margin="8,0"
-                            Background="Transparent" Cursor="SizeWE"
-                            PreviewMouseLeftButtonDown="WidthTrack_MouseDown"
-                            LostMouseCapture="WidthTrack_LostMouseCapture">
-                        <Slider x:Name="WidthSlider" VerticalAlignment="Center"
-                                Minimum="1" Maximum="40" Value="4"
-                                TickFrequency="1" IsSnapToTickEnabled="True"
-                                IsHitTestVisible="False"
-                                ValueChanged="WidthSlider_ValueChanged" />
-                    </Border>
-                    <Button x:Name="WidthPlus" Style="{StaticResource IconButton}" Width="28" Height="28"
-                            Click="WidthStep_Click" Tag="1" Content="+" ToolTip="增大 1px" />
+        <!-- 自定义画笔大小：独立弹层窗口。
+             放在覆盖层窗口内部时，面板里的点击会被“点外面收起”的逻辑吞掉，
+             按钮和滑杆都收不到鼠标；改用 Popup 后点击根本不经过覆盖层。 -->
+        <Popup x:Name="WidthPopup" StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade"
+               PlacementTarget="{Binding ElementName=WidthPresetAnchor}" Placement="Top"
+               VerticalOffset="-6">
+            <Border x:Name="WidthPanel"
+                    Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
+                    BorderThickness="1" CornerRadius="14" Padding="14,12,14,10">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#1F2937" />
+                </Border.Effect>
+                <StackPanel Width="210">
+                    <TextBlock Text="画笔大小" FontSize="12" Foreground="#6B7280" />
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
+                        <!-- 鼠标点滑杆偶尔会被覆盖层的“点外面收起”吃掉，
+                             所以额外提供 -/+ 两个普通按钮，保证鼠标一定能调。 -->
+                        <Button x:Name="WidthMinus" Style="{StaticResource IconButton}" Width="28" Height="28"
+                                Click="WidthStep_Click" Tag="-1" Content="-" ToolTip="减小 1px" />
+                        <!-- 滑杆自己不做命中测试，由外层透明 Border 接管鼠标：
+                             覆盖层窗口不激活，Thumb 的鼠标捕获在这里不可靠，改成手动跟踪。 -->
+                        <Border x:Name="WidthTrack" Width="130" Height="28" Margin="8,0"
+                                Background="Transparent" Cursor="SizeWE"
+                                PreviewMouseLeftButtonDown="WidthTrack_MouseDown"
+                                LostMouseCapture="WidthTrack_LostMouseCapture">
+                            <Slider x:Name="WidthSlider" VerticalAlignment="Center"
+                                    Minimum="1" Maximum="40" Value="4"
+                                    TickFrequency="1" IsSnapToTickEnabled="True"
+                                    IsHitTestVisible="False"
+                                    ValueChanged="WidthSlider_ValueChanged" />
+                        </Border>
+                        <Button x:Name="WidthPlus" Style="{StaticResource IconButton}" Width="28" Height="28"
+                                Click="WidthStep_Click" Tag="1" Content="+" ToolTip="增大 1px" />
+                    </StackPanel>
+                    <TextBlock x:Name="WidthText" Text="4 px" FontSize="12" Foreground="#374151"
+                               HorizontalAlignment="Right" />
                 </StackPanel>
-                <TextBlock x:Name="WidthText" Text="4 px" FontSize="12" Foreground="#374151"
-                           HorizontalAlignment="Right" />
-            </StackPanel>
-        </Border>
+            </Border>
+        </Popup>
 
         <!-- 更多：笔迹风格（中 / 中英），与粗细面板同一套“窗口内浮层”逻辑 -->
         <Border x:Name="MorePanel" Visibility="Collapsed" Panel.ZIndex="21"

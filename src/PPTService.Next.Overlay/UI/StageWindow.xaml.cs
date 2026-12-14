@@ -102,6 +102,7 @@ namespace PPTService.Next.Overlay.UI
             }
 
             SaveCurrent();
+            if (_ink != null) _ink.ClosePopups();
 
             FrameworkElement content;
             switch (mode)
@@ -190,6 +191,7 @@ namespace PPTService.Next.Overlay.UI
             try
             {
                 SaveCurrent();
+                if (_ink != null) _ink.ClosePopups();
                 if (_overview != null) _overview.Reset();
                 Host.Content = null;
                 _mode = StageMode.None;

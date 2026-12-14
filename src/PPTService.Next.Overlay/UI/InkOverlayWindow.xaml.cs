@@ -86,11 +86,11 @@ namespace PPTService.Next.Overlay.UI
                 new MouseButtonEventHandler(Window_PreviewMouseDown), true);
             RootLayer.AddHandler(PreviewTouchDownEvent,
                 new EventHandler<TouchEventArgs>(Window_PreviewTouchDown), true);
-            // 粗细滑杆不走 Thumb 拖动：覆盖层不激活，鼠标捕获不可靠，
-            // 这里在内容根节点上手动跟踪按下/移动/抬起。
-            RootLayer.AddHandler(PreviewMouseMoveEvent,
+            // 粗细滑杆不走 Thumb 拖动：弹层是独立窗口，鼠标捕获不可靠，
+            // 直接在外层面板上跟踪按下/移动/抬起。
+            WidthPanel.AddHandler(PreviewMouseMoveEvent,
                 new MouseEventHandler(RootLayer_PreviewMouseMove), true);
-            RootLayer.AddHandler(PreviewMouseUpEvent,
+            WidthPanel.AddHandler(PreviewMouseUpEvent,
                 new MouseButtonEventHandler(RootLayer_PreviewMouseUp), true);
 
             // 触摸屏/笔长按一个点不动，会被系统识别成“按住并保持”→ 右键（RightTap），
@@ -1332,7 +1332,7 @@ namespace PPTService.Next.Overlay.UI
         /// <summary>工具栏上的圆点按钮：单击打开/收起自定义大小面板。</summary>
         private void WidthCustom_Click(object sender, RoutedEventArgs e)
         {
-            if (WidthPanel.Visibility == Visibility.Visible) CloseWidthPopup();
+            if (WidthPopup.IsOpen) CloseWidthPopup();
             else OpenWidthPopup();
         }
 
@@ -1559,20 +1559,24 @@ namespace PPTService.Next.Overlay.UI
         {
             if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
             _widthDragging = false;
-            // 此时鼠标/触摸已经抬起，直接显示即可，不会被同一次点击立即关闭。
             _updatingWidth = true;
             WidthSlider.Value = Math.Max(WidthSlider.Minimum,
                 Math.Min(WidthSlider.Maximum, _settings.InkWidth));
             _updatingWidth = false;
             UpdateWidthText();
-            WidthPanel.Visibility = Visibility.Visible;
+
+            // 面板宽约 240，锚点是工具条上的粗细预设组，水平居中到它上方。
+            if (WidthPresetAnchor.ActualWidth > 0)
+                WidthPopup.HorizontalOffset = (WidthPresetAnchor.ActualWidth - 240) / 2;
+
+            WidthPopup.IsOpen = true;
         }
 
         private void CloseWidthPopup()
         {
-            if (WidthPanel.Visibility != Visibility.Visible) return;
+            if (!WidthPopup.IsOpen) return;
             if (_widthDragging) EndWidthDrag();
-            WidthPanel.Visibility = Visibility.Collapsed;
+            WidthPopup.IsOpen = false;
             _widthMousePending = false;
             _widthTouchPending = false;
             _widthPopupClosedByClick = true;
@@ -1582,15 +1586,14 @@ namespace PPTService.Next.Overlay.UI
 
         private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            bool widthOpen = WidthPanel.Visibility == Visibility.Visible;
+            bool widthOpen = WidthPopup.IsOpen;
             bool moreOpen = MorePanel.Visibility == Visibility.Visible;
             if (!widthOpen && !moreOpen) return;
 
             var node = e.OriginalSource as DependencyObject;
 
-            // 点面板内部（滑杆、-/+、风格按钮、文字）不关闭。
-            if (widthOpen && (IsInsideWidthPanel(e.OriginalSource)
-                || IsPointInside(WidthPanel, e.GetPosition(WidthPanel)))) return;
+            // 弹层是独立窗口，点它内部不会走到这里；保留判断作为兜底。
+            if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
             if (moreOpen && IsWithin(node, MorePanel)) return;
 
             // 工具栏上的圆点/更多按钮自己负责开关，别在这里先关再被它打开。
@@ -1604,13 +1607,12 @@ namespace PPTService.Next.Overlay.UI
 
         private void Window_PreviewTouchDown(object sender, TouchEventArgs e)
         {
-            bool widthOpen = WidthPanel.Visibility == Visibility.Visible;
+            bool widthOpen = WidthPopup.IsOpen;
             bool moreOpen = MorePanel.Visibility == Visibility.Visible;
             if (!widthOpen && !moreOpen) return;
 
             var node = e.OriginalSource as DependencyObject;
-            if (widthOpen && (IsInsideWidthPanel(e.OriginalSource)
-                || IsPointInside(WidthPanel, e.GetTouchPoint(WidthPanel).Position))) return;
+            if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
             if (moreOpen && IsWithin(node, MorePanel)) return;
             if (IsWithin(node, BtnWidthCustom) || IsWithin(node, BtnMore)) return;
 
@@ -1624,6 +1626,12 @@ namespace PPTService.Next.Overlay.UI
             if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
         }
 
+        /// <summary>覆盖层关闭或切到总览时收起弹层，避免弹层窗口单独留在屏幕上。</summary>
+        public void ClosePopups()
+        {
+            ClosePanels();
+        }
+
         /// <summary>判断事件是否来自粗细面板内部。</summary>
         private bool IsInsideWidthPanel(object source)
         {
@@ -1631,15 +1639,6 @@ namespace PPTService.Next.Overlay.UI
             if (node != null && IsWithin(node, WidthPanel)) return true;
             // 视觉树取父节点在模板元素上偶尔会失败，鼠标位置是最稳的兜底。
             return WidthPanel.IsMouseOver;
-        }
-
-        /// <summary>按面板实际矩形判断点是否落在里面，避免视觉树取父节点失败时误关。</summary>
-        private static bool IsPointInside(FrameworkElement element, Point p)
-        {
-            return element != null
-                && element.Visibility == Visibility.Visible
-                && p.X >= 0 && p.Y >= 0
-                && p.X <= element.ActualWidth && p.Y <= element.ActualHeight;
         }
 
         /// <summary>沿视觉树/逻辑树向上找，判断 source 是否位于 ancestor 之内。</summary>
@@ -1865,7 +1864,7 @@ namespace PPTService.Next.Overlay.UI
             StopFrameSampling();
             if (_reloadTimer != null) _reloadTimer.Stop();
             _pendingSlideIndex = 0;
-            if (WidthPanel != null) WidthPanel.Visibility = Visibility.Collapsed;
+            if (WidthPopup != null) WidthPopup.IsOpen = false;
             if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
             SaveCurrentPage();
             try { _session.SetPointer(PointerMode.None); } catch { }
@@ -1873,7 +1872,7 @@ namespace PPTService.Next.Overlay.UI
 
         public void HandleKey(KeyEventArgs e)
         {
-            if (e.Key == Key.Escape && (WidthPanel.Visibility == Visibility.Visible
+            if (e.Key == Key.Escape && (WidthPopup.IsOpen
                 || MorePanel.Visibility == Visibility.Visible))
             {
                 ClosePanels();
@@ -1897,7 +1896,7 @@ namespace PPTService.Next.Overlay.UI
         /// </summary>
         public void HandleVkKey(int vk, bool ctrl)
         {
-            if (vk == 0x1B && (WidthPanel.Visibility == Visibility.Visible
+            if (vk == 0x1B && (WidthPopup.IsOpen
                 || MorePanel.Visibility == Visibility.Visible))
             {
                 ClosePanels();
