@@ -176,10 +176,18 @@
                          所以额外提供 -/+ 两个普通按钮，保证鼠标一定能调。 -->
                     <Button x:Name="WidthMinus" Style="{StaticResource IconButton}" Width="28" Height="28"
                             Click="WidthStep_Click" Tag="-1" Content="-" ToolTip="减小 1px" />
-                    <Slider x:Name="WidthSlider" Width="130" VerticalAlignment="Center" Margin="8,0"
-                            Minimum="1" Maximum="40" Value="4"
-                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                            ValueChanged="WidthSlider_ValueChanged" />
+                    <!-- 滑杆自己不做命中测试，由外层透明 Border 接管鼠标：
+                         覆盖层窗口不激活，Thumb 的鼠标捕获在这里不可靠，改成手动跟踪。 -->
+                    <Border x:Name="WidthTrack" Width="130" Height="28" Margin="8,0"
+                            Background="Transparent" Cursor="SizeWE"
+                            PreviewMouseLeftButtonDown="WidthTrack_MouseDown"
+                            LostMouseCapture="WidthTrack_LostMouseCapture">
+                        <Slider x:Name="WidthSlider" VerticalAlignment="Center"
+                                Minimum="1" Maximum="40" Value="4"
+                                TickFrequency="1" IsSnapToTickEnabled="True"
+                                IsHitTestVisible="False"
+                                ValueChanged="WidthSlider_ValueChanged" />
+                    </Border>
                     <Button x:Name="WidthPlus" Style="{StaticResource IconButton}" Width="28" Height="28"
                             Click="WidthStep_Click" Tag="1" Content="+" ToolTip="增大 1px" />
                 </StackPanel>

@@ -86,6 +86,12 @@ namespace PPTService.Next.Overlay.UI
                 new MouseButtonEventHandler(Window_PreviewMouseDown), true);
             RootLayer.AddHandler(PreviewTouchDownEvent,
                 new EventHandler<TouchEventArgs>(Window_PreviewTouchDown), true);
+            // 粗细滑杆不走 Thumb 拖动：覆盖层不激活，鼠标捕获不可靠，
+            // 这里在内容根节点上手动跟踪按下/移动/抬起。
+            RootLayer.AddHandler(PreviewMouseMoveEvent,
+                new MouseEventHandler(RootLayer_PreviewMouseMove), true);
+            RootLayer.AddHandler(PreviewMouseUpEvent,
+                new MouseButtonEventHandler(RootLayer_PreviewMouseUp), true);
 
             // 触摸屏/笔长按一个点不动，会被系统识别成“按住并保持”→ 右键（RightTap），
             // 写字写到一半就被判成右键并中断笔画。批注界面完全自己处理触控，
@@ -1353,6 +1359,73 @@ namespace PPTService.Next.Overlay.UI
             if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
         }
 
+        /// <summary>
+        /// 滑杆的鼠标拖动由外层 Border 接管：按下时立即按位置取值，
+        /// 之后在内容根节点上跟踪移动，不依赖 Thumb 的鼠标捕获。
+        /// </summary>
+        private void WidthTrack_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            _widthDragging = true;
+            try { WidthTrack.CaptureMouse(); } catch { }
+            SetWidthFromPoint(e.GetPosition(WidthSlider));
+            e.Handled = true;
+        }
+
+        private void WidthTrack_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            // 正常抬起会在 EndWidthDrag 里主动释放，这里只兜底异常丢失。
+            if (_widthDragging) EndWidthDrag();
+        }
+
+        private void RootLayer_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_widthDragging) return;
+
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                EndWidthDrag();
+                return;
+            }
+
+            SetWidthFromPoint(e.GetPosition(WidthSlider));
+            e.Handled = true;
+        }
+
+        private void RootLayer_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left || !_widthDragging) return;
+            EndWidthDrag();
+            e.Handled = true;
+        }
+
+        /// <summary>按滑杆内的横向位置换算笔宽，位置超出两端时夹到 1–40。</summary>
+        private void SetWidthFromPoint(Point p)
+        {
+            if (_settings == null || WidthSlider.ActualWidth <= 0) return;
+
+            double ratio = Math.Max(0, Math.Min(1, p.X / WidthSlider.ActualWidth));
+            double width = Math.Round(WidthSlider.Minimum
+                + ratio * (WidthSlider.Maximum - WidthSlider.Minimum));
+            if (Math.Abs(width - _settings.InkWidth) < 0.5) return;
+
+            _settings.InkWidth = width;
+            _updatingWidth = true;
+            WidthSlider.Value = width;
+            _updatingWidth = false;
+            UpdateWidthText();
+        }
+
+        private void EndWidthDrag()
+        {
+            if (!_widthDragging) return;
+            _widthDragging = false;
+            try { if (WidthTrack.IsMouseCaptured) WidthTrack.ReleaseMouseCapture(); } catch { }
+
+            SettingsStore.Save();
+            if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
+        }
+
         /// <summary>工具栏“更多”：笔迹风格（中文 / 中英 / 英文）。</summary>
         private void More_Click(object sender, RoutedEventArgs e)
         {
@@ -1406,6 +1479,7 @@ namespace PPTService.Next.Overlay.UI
         }
 
         private bool _widthMousePending;
+        private bool _widthDragging;
         private bool _widthPopupClosedByClick;
         private bool _skipSurfaceDown;
         private DispatcherTimer _skipSurfaceTimer;
@@ -1484,6 +1558,7 @@ namespace PPTService.Next.Overlay.UI
         private void OpenWidthPopup()
         {
             if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
+            _widthDragging = false;
             // 此时鼠标/触摸已经抬起，直接显示即可，不会被同一次点击立即关闭。
             _updatingWidth = true;
             WidthSlider.Value = Math.Max(WidthSlider.Minimum,
@@ -1496,6 +1571,7 @@ namespace PPTService.Next.Overlay.UI
         private void CloseWidthPopup()
         {
             if (WidthPanel.Visibility != Visibility.Visible) return;
+            if (_widthDragging) EndWidthDrag();
             WidthPanel.Visibility = Visibility.Collapsed;
             _widthMousePending = false;
             _widthTouchPending = false;
@@ -1513,7 +1589,8 @@ namespace PPTService.Next.Overlay.UI
             var node = e.OriginalSource as DependencyObject;
 
             // 点面板内部（滑杆、-/+、风格按钮、文字）不关闭。
-            if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
+            if (widthOpen && (IsInsideWidthPanel(e.OriginalSource)
+                || IsPointInside(WidthPanel, e.GetPosition(WidthPanel)))) return;
             if (moreOpen && IsWithin(node, MorePanel)) return;
 
             // 工具栏上的圆点/更多按钮自己负责开关，别在这里先关再被它打开。
@@ -1532,7 +1609,8 @@ namespace PPTService.Next.Overlay.UI
             if (!widthOpen && !moreOpen) return;
 
             var node = e.OriginalSource as DependencyObject;
-            if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
+            if (widthOpen && (IsInsideWidthPanel(e.OriginalSource)
+                || IsPointInside(WidthPanel, e.GetTouchPoint(WidthPanel).Position))) return;
             if (moreOpen && IsWithin(node, MorePanel)) return;
             if (IsWithin(node, BtnWidthCustom) || IsWithin(node, BtnMore)) return;
 
@@ -1553,6 +1631,15 @@ namespace PPTService.Next.Overlay.UI
             if (node != null && IsWithin(node, WidthPanel)) return true;
             // 视觉树取父节点在模板元素上偶尔会失败，鼠标位置是最稳的兜底。
             return WidthPanel.IsMouseOver;
+        }
+
+        /// <summary>按面板实际矩形判断点是否落在里面，避免视觉树取父节点失败时误关。</summary>
+        private static bool IsPointInside(FrameworkElement element, Point p)
+        {
+            return element != null
+                && element.Visibility == Visibility.Visible
+                && p.X >= 0 && p.Y >= 0
+                && p.X <= element.ActualWidth && p.Y <= element.ActualHeight;
         }
 
         /// <summary>沿视觉树/逻辑树向上找，判断 source 是否位于 ancestor 之内。</summary>
