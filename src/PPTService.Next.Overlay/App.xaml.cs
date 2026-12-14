@@ -16,6 +16,15 @@ namespace PPTService.Next.Overlay
         {
             base.OnStartup(e);
 
+            // 排查“改了没生效”用：日志第一行就写明这次跑的到底是哪个 exe、哪个版本。
+            try
+            {
+                Log.Info("启动 v" + typeof(App).Assembly.GetName().Version
+                         + " pid=" + Process.GetCurrentProcess().Id
+                         + " exe=" + System.Reflection.Assembly.GetExecutingAssembly().Location);
+            }
+            catch { }
+
             string mutexName = "PPTService.Next.Overlay.Mutex." + Process.GetCurrentProcess().SessionId;
             bool createdNew;
             _mutex = new Mutex(true, mutexName, out createdNew);
@@ -23,6 +32,7 @@ namespace PPTService.Next.Overlay
             if (!createdNew)
             {
                 // 已有实例在运行：让它把工具条显示出来，然后退出。
+                Log.Info("已有实例在运行：本次启动只发了一次“显示工具条”请求，随后退出（不会执行新代码）");
                 try { _mutex.Dispose(); } catch { }
                 _mutex = null;
 

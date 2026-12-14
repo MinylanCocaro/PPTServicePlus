@@ -17,8 +17,10 @@
                   LostMouseCapture="Surface_LostMouseCapture">
                 <Image x:Name="SlideImage" Stretch="Fill" Visibility="Collapsed" />
                 <Border x:Name="BoardLayer" Background="White" Visibility="Collapsed" />
+                <!-- Opacity=0：WPF 会忽略 Color 的 alpha，把 IsHighlighter 的 Stroke 强制按约 50% 再画一遍，
+                     和下面自绘的半透明轮廓叠加后黑色荧光笔就变成“实黑”。这里只让它存数据，不参与显示。 -->
                 <InkCanvas x:Name="Ink" Background="Transparent" EditingMode="Ink"
-                           IsHitTestVisible="False" />
+                           Opacity="0" IsHitTestVisible="False" />
                 <!-- perfect-freehand 轮廓层：填充闭合多边形，不经过 WPF 原生 Stroke 渲染 -->
                 <Canvas x:Name="InkLayer" IsHitTestVisible="False" />
                 <!-- 白色橡皮光标：外圈半透明黑边保证白底也看得见 -->
@@ -99,13 +101,13 @@
 
                     <Grid x:Name="WidthPresetAnchor" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{StaticResource TinyButton}" Click="Width_Click" PreviewMouseLeftButtonDown="WidthPreset_MouseDown" PreviewMouseLeftButtonUp="WidthPreset_MouseUp" PreviewTouchDown="WidthPreset_TouchDown" PreviewTouchUp="WidthPreset_TouchUp" Tag="4" Content="细" ToolTip="4px（双击自定义画笔大小）" />
-                            <Button Style="{StaticResource TinyButton}" Click="Width_Click" PreviewMouseLeftButtonDown="WidthPreset_MouseDown" PreviewMouseLeftButtonUp="WidthPreset_MouseUp" PreviewTouchDown="WidthPreset_TouchDown" PreviewTouchUp="WidthPreset_TouchUp" Tag="9" Content="中" ToolTip="9px（双击自定义画笔大小）" />
-                            <Button Style="{StaticResource TinyButton}" Click="Width_Click" PreviewMouseLeftButtonDown="WidthPreset_MouseDown" PreviewMouseLeftButtonUp="WidthPreset_MouseUp" PreviewTouchDown="WidthPreset_TouchDown" PreviewTouchUp="WidthPreset_TouchUp" Tag="16" Content="粗" ToolTip="16px（双击自定义画笔大小）" />
-                            <!-- 单击就能打开自定义大小面板：双击预设只是快捷方式，
-                                 滑杆面板依赖双击时容易被“点外面收起”的逻辑吃掉。 -->
+                            <!-- 预设和圆点合并成同一套操作：单击预设 = 套用这一档并打开同一个面板，
+                                 想微调就接着拖滑杆 / 按 +/-，不用再记“双击”。 -->
+                            <Button x:Name="BtnWidthThin" Style="{StaticResource TinyButton}" Click="Width_Click" Tag="4" Content="细" ToolTip="4px（点击后可在面板里微调）" />
+                            <Button x:Name="BtnWidthMid" Style="{StaticResource TinyButton}" Click="Width_Click" Tag="9" Content="中" ToolTip="9px（点击后可在面板里微调）" />
+                            <Button x:Name="BtnWidthThick" Style="{StaticResource TinyButton}" Click="Width_Click" Tag="16" Content="粗" ToolTip="16px（点击后可在面板里微调）" />
                             <Button x:Name="BtnWidthCustom" Style="{StaticResource IconButton}" Click="WidthCustom_Click"
-                                    Margin="2,0,0,0" ToolTip="自定义画笔大小（点击调整）">
+                                    Margin="2,0,0,0" ToolTip="自定义大小（点击调整）">
                                 <Ellipse x:Name="WidthDot" Width="8" Height="8" Fill="#374151" />
                             </Button>
                         </StackPanel>
@@ -160,27 +162,24 @@
             </StackPanel>
         </Viewbox>
 
-        <!-- 自定义画笔大小：独立弹层窗口。
-             放在覆盖层窗口内部时，面板里的点击会被“点外面收起”的逻辑吞掉，
-             按钮和滑杆都收不到鼠标；改用 Popup 后点击根本不经过覆盖层。 -->
-        <Popup x:Name="WidthPopup" StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade"
-               PlacementTarget="{Binding ElementName=WidthPresetAnchor}" Placement="Top"
-               VerticalOffset="-6">
-            <Border x:Name="WidthPanel"
+        <!-- 自定义画笔/荧光笔大小：面板本体，打开时会临时移到独立的置顶小窗口里。
+             覆盖层本身是 WS_EX_NOACTIVATE 的置顶窗口，Popup 里的点击会被它吃掉，
+             所以面板必须放在自己的顶层窗口里才能可靠接收鼠标。 -->
+            <Border x:Name="WidthPanel" Visibility="Collapsed"
                     Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
                     BorderThickness="1" CornerRadius="14" Padding="14,12,14,10">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#1F2937" />
                 </Border.Effect>
                 <StackPanel Width="210">
-                    <TextBlock Text="画笔大小" FontSize="12" Foreground="#6B7280" />
+                    <TextBlock x:Name="WidthTitle" Text="画笔大小" FontSize="12" Foreground="#6B7280" />
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
                         <!-- 鼠标点滑杆偶尔会被覆盖层的“点外面收起”吃掉，
                              所以额外提供 -/+ 两个普通按钮，保证鼠标一定能调。 -->
                         <Button x:Name="WidthMinus" Style="{StaticResource IconButton}" Width="28" Height="28"
                                 Click="WidthStep_Click" Tag="-1" Content="-" ToolTip="减小 1px" />
                         <!-- 滑杆自己不做命中测试，由外层透明 Border 接管鼠标：
-                             覆盖层窗口不激活，Thumb 的鼠标捕获在这里不可靠，改成手动跟踪。 -->
+                             弹层是独立窗口，Thumb 的鼠标捕获不可靠，改成手动跟踪。 -->
                         <Border x:Name="WidthTrack" Width="130" Height="28" Margin="8,0"
                                 Background="Transparent" Cursor="SizeWE"
                                 PreviewMouseLeftButtonDown="WidthTrack_MouseDown"
@@ -198,7 +197,6 @@
                                HorizontalAlignment="Right" />
                 </StackPanel>
             </Border>
-        </Popup>
 
         <!-- 更多：笔迹风格（中 / 中英），与粗细面板同一套“窗口内浮层”逻辑 -->
         <Border x:Name="MorePanel" Visibility="Collapsed" Panel.ZIndex="21"

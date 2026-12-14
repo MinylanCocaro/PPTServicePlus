@@ -123,7 +123,7 @@ namespace PPTService.Next.Overlay.Services
             DrawingAttributes attributes = stroke.DrawingAttributes;
             Color c = attributes.Color;
             Color color = attributes.IsHighlighter
-                ? Color.FromArgb(0x88, c.R, c.G, c.B)
+                ? Color.FromArgb(InkStrokeStyle.HighlighterAlpha, c.R, c.G, c.B)
                 : Color.FromRgb(c.R, c.G, c.B);
 
             InkStyle style = InkStrokeStyle.ParseStyle(SettingsStore.Current.InkStyle);

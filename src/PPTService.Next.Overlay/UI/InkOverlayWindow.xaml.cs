@@ -8,6 +8,8 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using System.Windows.Interop;
+using PPTService.Next.Overlay.Native;
 using PPTService.Next.Overlay.Services;
 using Microsoft.Win32;
 using ShapePath = System.Windows.Shapes.Path;
@@ -64,6 +66,13 @@ namespace PPTService.Next.Overlay.UI
         private bool _historyPushed;
         private Point _lastErasePoint;
         private bool _touchEraser;
+        // 落笔时锁定的绘制参数：即使画到一半切换了工具，这一笔仍按落笔时的画笔/荧光笔提交。
+        private DrawingAttributes _activeAttributes;
+        // 笔尖停住 1 秒自动拉直：计时器 + 最后一次真正移动的时间。
+        private DispatcherTimer _straightenTimer;
+        private DateTime _strokeStillSince;
+        private Point _stillAnchor;
+        private bool _straightened;
         private double _touchEraserSize;
         private readonly HashSet<int> _eraserTouches = new HashSet<int>();
         private readonly HashSet<int> _activeTouches = new HashSet<int>();
@@ -116,11 +125,8 @@ namespace PPTService.Next.Overlay.UI
             RefreshStyleButtons();
             LoadPage(_index);
 
-            // 画笔大小滑杆同步到已保存的数值。
-            _updatingWidth = true;
-            WidthSlider.Value = Math.Max(WidthSlider.Minimum, Math.Min(WidthSlider.Maximum, _settings.InkWidth));
-            _updatingWidth = false;
-            UpdateWidthText();
+            // 画笔/荧光笔大小滑杆同步到已保存的数值（按当前工具决定用哪个）。
+            SyncWidthControls();
 
             Closed += OnClosed;
         }
@@ -339,6 +345,9 @@ namespace PPTService.Next.Overlay.UI
             Ink.DefaultDrawingAttributes = attributes;
             Ink.EditingMode = InkCanvasEditingMode.None;
             SlideRoot.Cursor = Cursors.Pen;
+
+            // 切到荧光笔时，粗细面板要跟着显示荧光笔自己的大小。
+            SyncWidthControls();
         }
 
         private void Pen_Click(object sender, RoutedEventArgs e) { ApplyMode(ToolMode.Pen); }
@@ -410,6 +419,12 @@ namespace PPTService.Next.Overlay.UI
             // perfect-freehand：实时把轨迹点转成一圈轮廓，由 InkLayer 填充。
             _drawing = true;
             _historyPushed = false;
+            // 锁定落笔时的绘制参数，并开始监听“笔尖停住”。
+            _activeAttributes = Ink.DefaultDrawingAttributes.Clone();
+            _straightened = false;
+            _stillAnchor = p;
+            _strokeStillSince = DateTime.UtcNow;
+            StartStraightenWatch();
             // 落笔时还没有速度数据：从中档偏细起步，避免起笔处鼓出一个圆疙瘩。
             float startScale = MypaintPainter.EncodeWidthScale(0.62f);
             _activePoints = new List<PerfectFreehand.InputPoint>
@@ -429,7 +444,7 @@ namespace PPTService.Next.Overlay.UI
 
             Color baseColor = _settings.InkColor;
             Color inkColor = _mode == ToolMode.Highlighter
-                ? Color.FromArgb(0x88, baseColor.R, baseColor.G, baseColor.B)
+                ? Color.FromArgb(InkStrokeStyle.HighlighterAlpha, baseColor.R, baseColor.G, baseColor.B)
                 : baseColor;
 
             // “中/英”的画笔交给 libmypaint 实时渲染；荧光笔和“中”仍走矢量轮廓。
@@ -510,10 +525,19 @@ namespace PPTService.Next.Overlay.UI
         private void AddActivePoint(Point p)
         {
             if (_activePoints == null) return;
+            // 已经拉直：不再追加轨迹点，让直线保持稳定。
+            if (_straightened) return;
             if (_activePoints.Count > 0)
             {
                 PerfectFreehand.InputPoint last = _activePoints[_activePoints.Count - 1];
                 if (Math.Abs(p.X - last.X) < 0.25 && Math.Abs(p.Y - last.Y) < 0.25) return;
+            }
+
+            // 只把超过 8px 的位移算作“还在移动”，避免手/笔的细微抖动把停笔计时一次次清零。
+            if ((p - _stillAnchor).Length >= 8.0)
+            {
+                _stillAnchor = p;
+                _strokeStillSince = DateTime.UtcNow;
             }
 
             // 先算速度档位，再把这档的笔宽系数当作该点的轮廓半径；
@@ -762,6 +786,123 @@ namespace PPTService.Next.Overlay.UI
             AddActivePoint(Mouse.GetPosition(Ink));
         }
 
+        /// <summary>
+        /// 笔尖停住 1.5 秒自动拉直：每 100ms 检查一次，期间移动超过 2px 就重新计时。
+        /// 荧光笔按“重点划线”的习惯吸附成与屏幕水平或垂直的直线。
+        /// </summary>
+        private void StartStraightenWatch()
+        {
+            if (_straightenTimer == null)
+            {
+                _straightenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+                _straightenTimer.Tick += (s, e) => TryStraightenStroke();
+            }
+            _straightenTimer.Start();
+        }
+
+        private void StopStraightenWatch()
+        {
+            if (_straightenTimer != null) _straightenTimer.Stop();
+        }
+
+        private void TryStraightenStroke()
+        {
+            if (!_drawing || _straightened || _activePath == null || _activePoints == null) return;
+            if (_activePoints.Count < 2) return;
+            if ((DateTime.UtcNow - _strokeStillSince).TotalMilliseconds < 1500) return;
+
+            PerfectFreehand.InputPoint first = _activePoints[0];
+            PerfectFreehand.InputPoint last = _activePoints[_activePoints.Count - 1];
+            double startX = first.X;
+            double startY = first.Y;
+            double endX = last.X;
+            double endY = last.Y;
+            double dx = endX - startX;
+            double dy = endY - startY;
+            // 起终点太近多半是打点/短笔画，保持原样，不拉成一条线。
+            if (Math.Sqrt(dx * dx + dy * dy) < 20) return;
+
+            // 荧光笔：手画的重点线不可能完全直，停留后吸附成水平或垂直直线。
+            // 方向判断与松手吸附共用一套：主方向不够明显（接近 45° 斜线）就不吸附，避免误判。
+            if (_activeAttributes != null && _activeAttributes.IsHighlighter)
+            {
+                Point snapStart, snapEnd;
+                if (!TrySnapHighlighterToAxis(_activePoints, out snapStart, out snapEnd)) return;
+                startX = snapStart.X;
+                startY = snapStart.Y;
+                endX = snapEnd.X;
+                endY = snapEnd.Y;
+            }
+
+            float scale = _activeScales != null && _activeScales.Count > 0
+                ? _activeScales[_activeScales.Count - 1]
+                : 0.5f;
+
+            // 把整笔替换成起点 → 当前点的直线，抬起后按这条直线提交。
+            _activePoints = new List<PerfectFreehand.InputPoint>
+            {
+                new PerfectFreehand.InputPoint(startX, startY, first.Pressure),
+                new PerfectFreehand.InputPoint(endX, endY, last.Pressure)
+            };
+            _activeScales = new List<float> { scale, scale };
+            _straightened = true;
+            StopStraightenWatch();
+            UpdateActivePath(true);
+        }
+
+        /// <summary>
+        /// 荧光笔吸附成“从起笔点到收笔点”的直线：先判断这一笔到底想画横线还是竖直线，
+        /// 只有方向足够明确时才吸附；斜着画的重点线、拐弯的笔画一律保持原样，避免误判。
+        /// 返回 true 时 start 为起笔点，end 为吸附后的收笔点（另一坐标与起笔点对齐）。
+        /// </summary>
+        private static bool TrySnapHighlighterToAxis(List<PerfectFreehand.InputPoint> points,
+            out Point start, out Point end)
+        {
+            start = default(Point);
+            end = default(Point);
+            if (points == null || points.Count < 2) return false;
+
+            PerfectFreehand.InputPoint first = points[0];
+            PerfectFreehand.InputPoint last = points[points.Count - 1];
+            double dx = last.X - first.X;
+            double dy = last.Y - first.Y;
+            // 起终点太近：打点/短笔画，不吸附。
+            if (Math.Sqrt(dx * dx + dy * dy) < 24) return false;
+
+            double minX = first.X, maxX = first.X;
+            double minY = first.Y, maxY = first.Y;
+            for (int i = 1; i < points.Count; i++)
+            {
+                PerfectFreehand.InputPoint p = points[i];
+                if (p.X < minX) minX = p.X;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.Y > maxY) maxY = p.Y;
+            }
+
+            double spanX = maxX - minX;
+            double spanY = maxY - minY;
+            // 包围盒跨度至少是另一方向的 1.7 倍（偏离坐标轴约 30° 以内）才算“想画横/竖线”；
+            // 同时起终点连线也要同向，防止“先横后竖”的拐弯笔画被硬掰成直线。
+            const double Dominance = 1.7;
+            const double ChordRatio = 1.4;
+
+            start = new Point(first.X, first.Y);
+            if (dx != 0 && spanX >= spanY * Dominance && Math.Abs(dx) >= Math.Abs(dy) * ChordRatio)
+            {
+                end = new Point(last.X, first.Y);
+                return Math.Abs(end.X - start.X) >= 24;
+            }
+
+            if (dy != 0 && spanY >= spanX * Dominance && Math.Abs(dy) >= Math.Abs(dx) * ChordRatio)
+            {
+                end = new Point(first.X, last.Y);
+                return Math.Abs(end.Y - start.Y) >= 24;
+            }
+
+            return false;
+        }
+
         private void Surface_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (_touchEraser) return;
@@ -807,6 +948,7 @@ namespace PPTService.Next.Overlay.UI
         private void FinishStroke()
         {
             StopFrameSampling();
+            StopStraightenWatch();
 
             if (_drawing)
             {
@@ -814,10 +956,40 @@ namespace PPTService.Next.Overlay.UI
                 List<PerfectFreehand.InputPoint> points = _activePoints;
                 List<float> scales = _activeScales;
                 ShapePath path = _activePath;
+                DrawingAttributes activeAttributes = _activeAttributes;
+
+                // 荧光笔：松手就把整笔换成“起笔点 → 收笔点”的水平/垂直直线。
+                // 之前只在笔尖按住不动 1.5 秒时才吸附，用户画完一抬笔就走不到那段逻辑，
+                // 所以永远“不会自动变直”。这里在提交前再吸附一次，松手即生效。
+                if (activeAttributes != null && activeAttributes.IsHighlighter && points != null)
+                {
+                    Point snapStart, snapEnd;
+                    if (TrySnapHighlighterToAxis(points, out snapStart, out snapEnd))
+                    {
+                        PerfectFreehand.InputPoint snapFirst = points[0];
+                        PerfectFreehand.InputPoint snapLast = points[points.Count - 1];
+                        float snapWidth = scales != null && scales.Count > 0
+                            ? scales[scales.Count - 1]
+                            : 0.5f;
+                        points = new List<PerfectFreehand.InputPoint>
+                        {
+                            new PerfectFreehand.InputPoint(snapStart.X, snapStart.Y, snapFirst.Pressure),
+                            new PerfectFreehand.InputPoint(snapEnd.X, snapEnd.Y, snapLast.Pressure)
+                        };
+                        scales = new List<float> { snapWidth, snapWidth };
+
+                        // 排查用：确认这一笔确实走了吸附（而不是画完还是原轨迹）。
+                        Log.Info("荧光笔吸附为" + (Math.Abs(snapEnd.Y - snapStart.Y) < 0.5 ? "水平" : "垂直")
+                                 + "直线，跨度 " + (int)Math.Max(Math.Abs(snapEnd.X - snapStart.X),
+                                     Math.Abs(snapEnd.Y - snapStart.Y)) + "px");
+                    }
+                }
                 bool hasPreview = path != null || _mpPainter != null;
                 _activePoints = null;
                 _activeScales = null;
                 _activePath = null;
+                _activeAttributes = null;
+                _straightened = false;
                 _drawing = false;
                 StopMypaintPreview();
 
@@ -827,7 +999,10 @@ namespace PPTService.Next.Overlay.UI
                     if (points.Count == 1)
                         points.Add(new PerfectFreehand.InputPoint(points[0].X, points[0].Y, 0.5));
 
-                    DrawingAttributes attributes = Ink.DefaultDrawingAttributes.Clone();
+                    // 优先用落笔时锁定的参数：画到一半切工具/翻页也不会把荧光笔提交成画笔。
+                    DrawingAttributes attributes = activeAttributes != null
+                        ? activeAttributes.Clone()
+                        : Ink.DefaultDrawingAttributes.Clone();
                     var stylusPoints = new StylusPointCollection();
                     for (int i = 0; i < points.Count; i++)
                     {
@@ -876,10 +1051,13 @@ namespace PPTService.Next.Overlay.UI
             _drawing = false;
             _erasing = false;
             StopFrameSampling();
+            StopStraightenWatch();
             StopMypaintPreview();
             _activePoints = null;
             _activeScales = null;
             _activePath = null;
+            _activeAttributes = null;
+            _straightened = false;
             try
             {
                 if (SlideRoot.IsMouseCaptured) SlideRoot.ReleaseMouseCapture();
@@ -956,7 +1134,7 @@ namespace PPTService.Next.Overlay.UI
             DrawingAttributes attributes = stroke.DrawingAttributes;
             Color c = attributes.Color;
             Color color = attributes.IsHighlighter
-                ? Color.FromArgb(0x88, c.R, c.G, c.B)
+                ? Color.FromArgb(InkStrokeStyle.HighlighterAlpha, c.R, c.G, c.B)
                 : Color.FromRgb(c.R, c.G, c.B);
 
             var path = new ShapePath
@@ -1018,15 +1196,61 @@ namespace PPTService.Next.Overlay.UI
         {
             if (outline == null || outline.Count < 2) return null;
 
+            // 轮廓点之间用三次贝塞尔穿过去（Catmull-Rom 转贝塞尔），而不是直接连直线：
+            // 粗笔时轮廓点本来就稀（4~5px 一个），直连会看出明显的折线/多边形感。
+            // 只在方向变化平缓的段上做平滑，笔头那种接近 180° 的急转保持直线，
+            // 免得控制点把圆头“吹”出去变形。
+            int n = outline.Count;
             var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
             using (StreamGeometryContext context = geometry.Open())
             {
                 context.BeginFigure(outline[0], true, true);
-                for (int i = 1; i < outline.Count; i++)
-                    context.LineTo(outline[i], true, false);
+                for (int i = 0; i < n; i++)
+                {
+                    Point p0 = outline[(i - 1 + n) % n];
+                    Point p1 = outline[i];
+                    Point p2 = outline[(i + 1) % n];
+                    Point p3 = outline[(i + 2) % n];
+
+                    double span = (p2 - p1).Length;
+                    if (IsGentleTurn(p0, p1, p2) && IsGentleTurn(p1, p2, p3))
+                    {
+                        // 控制点长度不超过本段的一半，避免急弯处出现鼓包。
+                        Point c1 = OffsetClamped(p1, (p2.X - p0.X) / 6.0, (p2.Y - p0.Y) / 6.0, span * 0.5);
+                        Point c2 = OffsetClamped(p2, (p3.X - p1.X) / -6.0, (p3.Y - p1.Y) / -6.0, span * 0.5);
+                        context.BezierTo(c1, c2, p2, true, false);
+                    }
+                    else
+                    {
+                        context.LineTo(p2, true, false);
+                    }
+                }
             }
             geometry.Freeze();
             return geometry;
+        }
+
+        /// <summary>相邻两段夹角小于约 75° 才算平缓，可以安全地用贝塞尔圆掉。</summary>
+        private static bool IsGentleTurn(Point a, Point b, Point c)
+        {
+            double ax = b.X - a.X, ay = b.Y - a.Y;
+            double bx = c.X - b.X, by = c.Y - b.Y;
+            double la = Math.Sqrt(ax * ax + ay * ay);
+            double lb = Math.Sqrt(bx * bx + by * by);
+            if (la < 1e-6 || lb < 1e-6) return false;
+            return (ax * bx + ay * by) / (la * lb) > 0.26;
+        }
+
+        private static Point OffsetClamped(Point origin, double dx, double dy, double maxLength)
+        {
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (len > maxLength && len > 1e-6)
+            {
+                double k = maxLength / len;
+                dx *= k;
+                dy *= k;
+            }
+            return new Point(origin.X + dx, origin.Y + dy);
         }
 
         private void EraseAt(Point p)
@@ -1303,15 +1527,14 @@ namespace PPTService.Next.Overlay.UI
             if (button == null) return;
             double width;
             if (!double.TryParse(button.Tag as string, out width)) return;
-            _settings.InkWidth = width;
 
-            _updatingWidth = true;
-            WidthSlider.Value = width;
-            _updatingWidth = false;
-            UpdateWidthText();
-
+            SetCurrentToolWidth(width);
+            SyncWidthControls();
             SettingsStore.Save();
-            if (_mode != ToolMode.Highlighter) ApplyMode(ToolMode.Pen);
+            ApplyMode(_mode == ToolMode.Highlighter ? ToolMode.Highlighter : ToolMode.Pen);
+
+            // 和圆点合并：点预设除了套用这一档，也把同一个面板打开，接着拖滑杆/按 +/- 微调。
+            OpenWidthPopup();
         }
 
         private void WidthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1319,20 +1542,21 @@ namespace PPTService.Next.Overlay.UI
             if (_settings == null || _updatingWidth) return;
 
             double width = Math.Round(e.NewValue);
-            if (Math.Abs(width - _settings.InkWidth) < 0.5) return;
+            if (Math.Abs(width - CurrentToolWidth) < 0.5) return;
 
-            _settings.InkWidth = width;
+            SetCurrentToolWidth(width);
             UpdateWidthText();
             SettingsStore.Save();
 
-            // 只更新画笔；当前是荧光笔/橡皮时不改变工具。
-            if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
+            // 当前是画笔/荧光笔时立刻把新宽度应用到落笔参数；橡皮擦不改工具。
+            if (_mode == ToolMode.Pen || _mode == ToolMode.Highlighter)
+                ApplyMode(_mode);
         }
 
         /// <summary>工具栏上的圆点按钮：单击打开/收起自定义大小面板。</summary>
         private void WidthCustom_Click(object sender, RoutedEventArgs e)
         {
-            if (WidthPopup.IsOpen) CloseWidthPopup();
+            if (WidthOpen) CloseWidthPopup();
             else OpenWidthPopup();
         }
 
@@ -1344,19 +1568,22 @@ namespace PPTService.Next.Overlay.UI
 
             double delta;
             if (!double.TryParse(button.Tag as string, out delta)) return;
+            StepCurrentWidth(delta);
+        }
 
-            double width = Math.Max(WidthSlider.Minimum,
-                Math.Min(WidthSlider.Maximum, Math.Round(_settings.InkWidth + delta)));
-            if (Math.Abs(width - _settings.InkWidth) < 0.5) return;
+        private void StepCurrentWidth(double delta)
+        {
+            double min = HighlighterMode ? 6 : 1;
+            double max = HighlighterMode ? 60 : 40;
+            double width = Math.Max(min, Math.Min(max, Math.Round(CurrentToolWidth + delta)));
+            if (Math.Abs(width - CurrentToolWidth) < 0.5) return;
 
-            _settings.InkWidth = width;
-            _updatingWidth = true;
-            WidthSlider.Value = width;
-            _updatingWidth = false;
-            UpdateWidthText();
+            SetCurrentToolWidth(width);
+            SyncWidthControls();
             SettingsStore.Save();
 
-            if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
+            if (_mode == ToolMode.Pen || _mode == ToolMode.Highlighter)
+                ApplyMode(_mode);
         }
 
         /// <summary>
@@ -1399,7 +1626,7 @@ namespace PPTService.Next.Overlay.UI
             e.Handled = true;
         }
 
-        /// <summary>按滑杆内的横向位置换算笔宽，位置超出两端时夹到 1–40。</summary>
+        /// <summary>按滑杆内的横向位置换算笔宽，位置超出两端时夹到当前工具的范围。</summary>
         private void SetWidthFromPoint(Point p)
         {
             if (_settings == null || WidthSlider.ActualWidth <= 0) return;
@@ -1407,11 +1634,11 @@ namespace PPTService.Next.Overlay.UI
             double ratio = Math.Max(0, Math.Min(1, p.X / WidthSlider.ActualWidth));
             double width = Math.Round(WidthSlider.Minimum
                 + ratio * (WidthSlider.Maximum - WidthSlider.Minimum));
-            if (Math.Abs(width - _settings.InkWidth) < 0.5) return;
+            if (Math.Abs(width - CurrentToolWidth) < 0.5) return;
 
-            _settings.InkWidth = width;
+            SetCurrentToolWidth(width);
             _updatingWidth = true;
-            WidthSlider.Value = width;
+            WidthSlider.Value = Math.Max(WidthSlider.Minimum, Math.Min(WidthSlider.Maximum, width));
             _updatingWidth = false;
             UpdateWidthText();
         }
@@ -1423,7 +1650,8 @@ namespace PPTService.Next.Overlay.UI
             try { if (WidthTrack.IsMouseCaptured) WidthTrack.ReleaseMouseCapture(); } catch { }
 
             SettingsStore.Save();
-            if (_mode == ToolMode.Pen) ApplyMode(ToolMode.Pen);
+            if (_mode == ToolMode.Pen || _mode == ToolMode.Highlighter)
+                ApplyMode(_mode);
         }
 
         /// <summary>工具栏“更多”：笔迹风格（中文 / 中英 / 英文）。</summary>
@@ -1478,9 +1706,8 @@ namespace PPTService.Next.Overlay.UI
                 : "引擎：perfect-freehand 矢量轮廓";
         }
 
-        private bool _widthMousePending;
         private bool _widthDragging;
-        private bool _widthPopupClosedByClick;
+        private WidthPanelWindow _widthWindow;
         private bool _skipSurfaceDown;
         private DispatcherTimer _skipSurfaceTimer;
 
@@ -1500,104 +1727,131 @@ namespace PPTService.Next.Overlay.UI
             _skipSurfaceTimer.Start();
         }
 
-        private void WidthPreset_MouseDown(object sender, MouseButtonEventArgs e)
-        {
-            if (e.ChangedButton != MouseButton.Left) return;
-            // ClickCount 在 MouseDown 上最可靠；MouseUp 上不一定是 2。
-            // 刚刚因为点外面而收起的那一下不能又被当成双击重新打开。
-            _widthMousePending = e.ClickCount >= 2 && !_widthPopupClosedByClick;
-        }
-
-        private void WidthPreset_MouseUp(object sender, MouseButtonEventArgs e)
-        {
-            if (e.ChangedButton != MouseButton.Left || !_widthMousePending) return;
-            _widthMousePending = false;
-            e.Handled = true;
-
-            // 等本次 MouseUp 完全处理完再开，避免 StaysOpen=False 把同一段输入当成“点外面”。
-            Dispatcher.BeginInvoke(new Action(OpenWidthPopup),
-                System.Windows.Threading.DispatcherPriority.Input);
-        }
-
-        private DateTime _lastWidthTap = DateTime.MinValue;
-        private bool _widthTouchPending;
-
-        private void WidthPreset_TouchDown(object sender, TouchEventArgs e)
-        {
-            if (_widthPopupClosedByClick)
-            {
-                _lastWidthTap = DateTime.MinValue;
-                _widthTouchPending = false;
-                return;
-            }
-
-            // 触屏上双击预设：手动识别两次点按，兼容不会产生 MouseDoubleClick 的环境。
-            DateTime now = DateTime.UtcNow;
-            if ((now - _lastWidthTap).TotalMilliseconds < 450)
-            {
-                _lastWidthTap = DateTime.MinValue;
-                _widthTouchPending = true;
-                e.Handled = true;
-            }
-            else
-            {
-                _lastWidthTap = now;
-                _widthTouchPending = false;
-            }
-        }
-
-        private void WidthPreset_TouchUp(object sender, TouchEventArgs e)
-        {
-            if (!_widthTouchPending) return;
-            _widthTouchPending = false;
-            e.Handled = true;
-            Dispatcher.BeginInvoke(new Action(OpenWidthPopup),
-                System.Windows.Threading.DispatcherPriority.Input);
-        }
-
         private void OpenWidthPopup()
         {
             if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
             _widthDragging = false;
-            _updatingWidth = true;
-            WidthSlider.Value = Math.Max(WidthSlider.Minimum,
-                Math.Min(WidthSlider.Maximum, _settings.InkWidth));
-            _updatingWidth = false;
-            UpdateWidthText();
+            // 面板跟随当前工具：画笔显示画笔大小，荧光笔显示荧光笔大小。
+            SyncWidthControls();
 
-            // 面板宽约 240，锚点是工具条上的粗细预设组，水平居中到它上方。
-            if (WidthPresetAnchor.ActualWidth > 0)
-                WidthPopup.HorizontalOffset = (WidthPresetAnchor.ActualWidth - 240) / 2;
+            if (_widthWindow == null) _widthWindow = new WidthPanelWindow();
 
-            WidthPopup.IsOpen = true;
+            // 关键：把面板窗口挂到宿主窗口（StageWindow）下面做 owned window。
+            // 覆盖层本身是置顶窗口，只靠 SetTopmost 不能保证面板在它上面；
+            // owned window 永远压在宿主之上，点击才不会穿透回覆盖层把面板关掉。
+            try
+            {
+                Window host = Window.GetWindow(RootLayer);
+                if (host != null && !ReferenceEquals(host, _widthWindow))
+                    _widthWindow.Owner = host;
+            }
+            catch { }
+
+            // 面板从根节点临时搬到独立置顶窗口：点击不再经过覆盖层。
+            var parent = WidthPanel.Parent as Panel;
+            if (parent != null) parent.Children.Remove(WidthPanel);
+            _widthWindow.Content = WidthPanel;
+            WidthPanel.Visibility = Visibility.Visible;
+
+            WidthPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Size size = WidthPanel.DesiredSize;
+            double w = Math.Max(120, size.Width);
+            double h = Math.Max(60, size.Height);
+
+            double x = 0;
+            double y = 0;
+            try
+            {
+                // 锚点在工具条 Viewbox 里会被缩放，PointToScreen 拿到的是物理像素，
+                // 换算回 DIP 后再放到面板正上方。
+                Point screen = WidthPresetAnchor.PointToScreen(
+                    new Point(WidthPresetAnchor.ActualWidth / 2, 0));
+                DpiScale dpi = VisualTreeHelper.GetDpi(this);
+                double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
+                double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+
+                x = screen.X / sx - w / 2;
+                y = screen.Y / sy - h - 8;
+
+                Rect work = SystemParameters.WorkArea;
+                x = Math.Max(work.Left, Math.Min(work.Right - w, x));
+                y = Math.Max(work.Top, Math.Min(work.Bottom - h, y));
+            }
+            catch { }
+
+            _widthWindow.Width = w;
+            _widthWindow.Height = h;
+            _widthWindow.Left = x;
+            _widthWindow.Top = y;
+            if (!_widthWindow.IsVisible) _widthWindow.Show();
+            ForceWidthWindowTopmost();
+        }
+
+        /// <summary>覆盖层是置顶窗口，面板窗口也必须置顶，否则会被压在下面吃不到鼠标。</summary>
+        private void ForceWidthWindowTopmost()
+        {
+            if (_widthWindow == null) return;
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(_widthWindow).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                int ex = Win32.GetWindowLong(hwnd, Win32.GWL_EXSTYLE);
+                Win32.SetWindowLong(hwnd, Win32.GWL_EXSTYLE, ex | Win32.WS_EX_TOPMOST);
+                Win32.SetTopmost(hwnd);
+            }
+            catch { }
         }
 
         private void CloseWidthPopup()
         {
-            if (!WidthPopup.IsOpen) return;
+            if (!WidthOpen) return;
             if (_widthDragging) EndWidthDrag();
-            WidthPopup.IsOpen = false;
-            _widthMousePending = false;
-            _widthTouchPending = false;
-            _widthPopupClosedByClick = true;
-            Dispatcher.BeginInvoke(new Action(() => _widthPopupClosedByClick = false),
-                System.Windows.Threading.DispatcherPriority.Input);
+
+            _widthWindow.Hide();
+            _widthWindow.Content = null;
+            WidthPanel.Visibility = Visibility.Collapsed;
+            RootLayer.Children.Add(WidthPanel);
+        }
+
+        private bool WidthOpen
+        {
+            get { return _widthWindow != null && _widthWindow.IsVisible; }
+        }
+
+        /// <summary>点击坐标（DIP）是否落在独立的粗细面板窗口上。</summary>
+        private bool IsOverWidthWindow(Point clientPoint)
+        {
+            if (_widthWindow == null || !_widthWindow.IsVisible) return false;
+            try
+            {
+                Point screen = PointToScreen(clientPoint);
+                DpiScale dpi = VisualTreeHelper.GetDpi(this);
+                double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
+                double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+
+                var rect = new Rect(_widthWindow.Left, _widthWindow.Top,
+                    _widthWindow.ActualWidth, _widthWindow.ActualHeight);
+                return rect.Contains(new Point(screen.X / sx, screen.Y / sy));
+            }
+            catch { return false; }
         }
 
         private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            bool widthOpen = WidthPopup.IsOpen;
+            bool widthOpen = WidthOpen;
             bool moreOpen = MorePanel.Visibility == Visibility.Visible;
             if (!widthOpen && !moreOpen) return;
 
             var node = e.OriginalSource as DependencyObject;
 
-            // 弹层是独立窗口，点它内部不会走到这里；保留判断作为兜底。
             if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
+            // 兜底：面板窗口万一被压在覆盖层下面，点击会穿透到这里；
+            // 只要坐标落在面板窗口上，就不要把它关掉。
+            if (widthOpen && IsOverWidthWindow(e.GetPosition(this))) return;
             if (moreOpen && IsWithin(node, MorePanel)) return;
 
-            // 工具栏上的圆点/更多按钮自己负责开关，别在这里先关再被它打开。
-            if (IsWithin(node, BtnWidthCustom) || IsWithin(node, BtnMore)) return;
+            // 工具栏上的圆点/粗细预设/更多按钮自己负责开关，别在这里先关再被它打开。
+            if (IsWithin(node, WidthPresetAnchor) || IsWithin(node, BtnMore)) return;
 
             // 点批注区域只是收面板，不要再顺手落一个墨点；
             // 点工具条/翻页按钮时不吞事件，这次点击照常交给按钮，避免点两下。
@@ -1607,14 +1861,15 @@ namespace PPTService.Next.Overlay.UI
 
         private void Window_PreviewTouchDown(object sender, TouchEventArgs e)
         {
-            bool widthOpen = WidthPopup.IsOpen;
+            bool widthOpen = WidthOpen;
             bool moreOpen = MorePanel.Visibility == Visibility.Visible;
             if (!widthOpen && !moreOpen) return;
 
             var node = e.OriginalSource as DependencyObject;
             if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
+            if (widthOpen && IsOverWidthWindow(e.GetTouchPoint(this).Position)) return;
             if (moreOpen && IsWithin(node, MorePanel)) return;
-            if (IsWithin(node, BtnWidthCustom) || IsWithin(node, BtnMore)) return;
+            if (IsWithin(node, WidthPresetAnchor) || IsWithin(node, BtnMore)) return;
 
             if (SlideRoot.IsMouseOver) SuppressSurfaceDown();
             ClosePanels();
@@ -1685,21 +1940,79 @@ namespace PPTService.Next.Overlay.UI
             if (!_handMode) e.Handled = true;
         }
 
+        // 画笔 / 荧光笔各自的细、中、粗预设：荧光笔整体更宽，细笔也要能盖住一行字。
+        private static readonly int[] PenPresetWidths = { 4, 9, 16 };
+        private static readonly int[] HighlighterPresetWidths = { 10, 18, 30 };
+
+        private bool HighlighterMode
+        {
+            get { return _mode == ToolMode.Highlighter; }
+        }
+
+        private double CurrentToolWidth
+        {
+            get { return HighlighterMode ? _settings.HighlighterWidth : _settings.InkWidth; }
+        }
+
+        private void SetCurrentToolWidth(double width)
+        {
+            if (HighlighterMode)
+                _settings.HighlighterWidth = Math.Max(6, Math.Min(60, width));
+            else
+                _settings.InkWidth = Math.Max(1, Math.Min(40, width));
+        }
+
+        /// <summary>
+        /// 粗细面板跟着当前工具走：滑杆范围、标题、预设值、圆点大小都切到画笔或荧光笔。
+        /// </summary>
+        private void SyncWidthControls()
+        {
+            if (WidthSlider == null || _settings == null) return;
+
+            double min = HighlighterMode ? 6 : 1;
+            double max = HighlighterMode ? 60 : 40;
+            _updatingWidth = true;
+            WidthSlider.Minimum = min;
+            WidthSlider.Maximum = max;
+            WidthSlider.Value = Math.Max(min, Math.Min(max, Math.Round(CurrentToolWidth)));
+            _updatingWidth = false;
+
+            if (WidthTitle != null) WidthTitle.Text = HighlighterMode ? "荧光笔大小" : "画笔大小";
+            UpdatePresetButtons();
+            UpdateWidthText();
+        }
+
+        private void UpdatePresetButtons()
+        {
+            int[] presets = HighlighterMode ? HighlighterPresetWidths : PenPresetWidths;
+            Button[] buttons = { BtnWidthThin, BtnWidthMid, BtnWidthThick };
+            string tool = HighlighterMode ? "荧光笔" : "画笔";
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                if (buttons[i] == null) continue;
+                buttons[i].Tag = presets[i].ToString();
+                buttons[i].ToolTip = presets[i] + "px（双击自定义" + tool + "大小）";
+            }
+        }
+
         private void UpdateWidthText()
         {
-            if (WidthText == null) return;
-            int width = (int)Math.Round(_settings.InkWidth);
+            if (WidthText == null || _settings == null) return;
+            int width = (int)Math.Round(CurrentToolWidth);
             WidthText.Text = width + " px";
 
             // 工具栏圆点也跟着变粗，一眼能看出当前笔宽。
+            double min = HighlighterMode ? 6 : 1;
+            double max = HighlighterMode ? 60 : 40;
             if (WidthDot != null)
             {
-                double dot = 5 + (width - 1) * (11.0 / 39.0);
+                double dot = 5 + (width - min) * (11.0 / Math.Max(1, max - min));
                 WidthDot.Width = Math.Max(5, Math.Min(16, dot));
                 WidthDot.Height = WidthDot.Width;
             }
             if (BtnWidthCustom != null)
-                BtnWidthCustom.ToolTip = "自定义画笔大小：" + width + "px（点击调整）";
+                BtnWidthCustom.ToolTip = "自定义" + (HighlighterMode ? "荧光笔" : "画笔")
+                    + "大小：" + width + "px（点击调整）";
         }
 
         private void Undo_Click(object sender, RoutedEventArgs e)
@@ -1862,9 +2175,10 @@ namespace PPTService.Next.Overlay.UI
         private void OnClosed(object sender, EventArgs e)
         {
             StopFrameSampling();
+            StopStraightenWatch();
             if (_reloadTimer != null) _reloadTimer.Stop();
             _pendingSlideIndex = 0;
-            if (WidthPopup != null) WidthPopup.IsOpen = false;
+            if (_widthWindow != null && _widthWindow.IsVisible) CloseWidthPopup();
             if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
             SaveCurrentPage();
             try { _session.SetPointer(PointerMode.None); } catch { }
@@ -1872,7 +2186,7 @@ namespace PPTService.Next.Overlay.UI
 
         public void HandleKey(KeyEventArgs e)
         {
-            if (e.Key == Key.Escape && (WidthPopup.IsOpen
+            if (e.Key == Key.Escape && (WidthOpen
                 || MorePanel.Visibility == Visibility.Visible))
             {
                 ClosePanels();
@@ -1896,7 +2210,7 @@ namespace PPTService.Next.Overlay.UI
         /// </summary>
         public void HandleVkKey(int vk, bool ctrl)
         {
-            if (vk == 0x1B && (WidthPopup.IsOpen
+            if (vk == 0x1B && (WidthOpen
                 || MorePanel.Visibility == Visibility.Visible))
             {
                 ClosePanels();
@@ -1920,6 +2234,39 @@ namespace PPTService.Next.Overlay.UI
             foreach (char c in Path.GetInvalidFileNameChars())
                 name = name.Replace(c, '-');
             return name;
+        }
+    }
+
+    /// <summary>
+    /// 粗细面板用的置顶小窗口：独立 HWND + WS_EX_NOACTIVATE，
+    /// 既不会被覆盖层压住，也不会把 PowerPoint 的焦点抢走。
+    /// </summary>
+    internal sealed class WidthPanelWindow : Window
+    {
+        public WidthPanelWindow()
+        {
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            Topmost = true;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            try
+            {
+                IntPtr handle = new WindowInteropHelper(this).Handle;
+                int ex = Win32.GetWindowLong(handle, Win32.GWL_EXSTYLE);
+                Win32.SetWindowLong(handle, Win32.GWL_EXSTYLE,
+                    ex | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOPMOST);
+                Win32.SetTopmost(handle);
+            }
+            catch { }
         }
     }
 }

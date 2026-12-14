@@ -48,6 +48,13 @@ namespace PPTService.Next.Overlay.Services
 
             /// <summary>笔锋最细保留的半径比例：0=收到尖点；大于 0 时收成一个圆润的笔尖。</summary>
             public double TaperFloor;
+
+            /// <summary>
+            /// 速度造成的笔宽范围（半径）：大于 0 时把每一点的半径夹在 [RadiusMin, RadiusMax]。
+            /// 用于限制“慢写变粗”的幅度，避免字糊成一坨。
+            /// </summary>
+            public double RadiusMin;
+            public double RadiusMax;
         }
 
         internal struct InputPoint
@@ -181,6 +188,13 @@ namespace PPTService.Next.Overlay.Services
 
                 if (point.X == prev.Point.X && point.Y == prev.Point.Y) continue;
 
+                // 慢画时鼠标每帧都会送一个只挪了零点几像素的点。这种点的方向向量完全由
+                // 手抖决定，会被下游当成“折角”去补圆弧/斜接，粗笔上就是一串锯齿。
+                // 只保留与上一个保留点相距足够远的采样，方向才可靠。
+                double minGap = options.Size * 0.15;
+                if (minGap < 0.6) minGap = 0.6;
+                if (i != max && Vec.Dist(point, prev.Point) < minGap) continue;
+
                 double distance = Vec.Dist(point, prev.Point);
                 runningLength += distance;
 
@@ -266,7 +280,6 @@ namespace PPTService.Next.Overlay.Services
             Vec prevVector = points[0].Vector;
             Vec prevLeftPoint = points[0].Point;
             Vec prevRightPoint = prevLeftPoint;
-            bool isPrevPointSharpCorner = false;
 
             for (int i = 0; i < points.Count; i++)
             {
@@ -291,6 +304,13 @@ namespace PPTService.Next.Overlay.Services
                     radius = size / 2.0;
                 }
 
+                // 粗细变化上限：速度再慢也不超过这个半径。
+                if (options.RadiusMax > 0)
+                {
+                    if (radius > options.RadiusMax) radius = options.RadiusMax;
+                    else if (radius < options.RadiusMin) radius = options.RadiusMin;
+                }
+
                 if (!firstRadius.HasValue) firstRadius = radius;
 
                 double taperStartStrength = runningLength < taperStart
@@ -311,36 +331,57 @@ namespace PPTService.Next.Overlay.Services
                 double nextDpr = !isLastPoint ? Vec.Dot(vector, nextVector) : 1.0;
                 double prevDpr = Vec.Dot(vector, prevVector);
 
-                bool isPointSharpCorner = prevDpr < 0 && !isPrevPointSharpCorner;
-                bool isNextPointSharpCorner = nextDpr < 0;
+                // 明显转角（约 >23°）：斜接没超限时保留尖角，超限或“中”风格补圆角。
+                // 旧实现固定转 180°，100° 左右的折笔会转过头，形成尖刺或缺口（“折断感”）；
+                // 斜接超限时也只是把两个偏移点连成一条弦，等于把折角切掉一块。
+                bool sharpTurn = Math.Min(prevDpr, nextDpr) < 0.92;
+                double turnAngle = Math.Atan2(Vec.Cross(vector, nextVector), nextDpr);
 
-                // 直角/折角：原算法只对接近 180° 的反向做楔形补角，90° 折角会被两侧
-                // 平均法线“咬掉”一块（英文 E/L/T/H 最明显）。这里优先用斜接补角，
-                // 超过上限则退化成斜切角；接近原路折返的笔画仍交给下面的楔形分支。
-                bool canMiter = options.Miter && !isLastPoint
-                    && Math.Min(prevDpr, nextDpr) < 0.92
-                    && prevDpr > -0.9 && nextDpr > -0.9;
-
-                if (canMiter)
+                if (options.Miter && !isLastPoint && sharpTurn
+                    && prevDpr > -0.9 && nextDpr > -0.9)
                 {
-                    isPrevPointSharpCorner = false;
-
                     Vec nIn = Vec.Per(vector) * radius;
                     Vec nOut = Vec.Per(nextVector) * radius;
                     Vec dirIn = -vector;
                     Vec dirOut = -nextVector;
 
-                    leftPts.Add(point - nIn);
-                    Vec miterLeft;
-                    if (TryMiterPoint(point, -nIn, -nOut, dirIn, dirOut, radius, options.MiterLimit, out miterLeft))
-                        leftPts.Add(miterLeft);
-                    leftPts.Add(point - nOut);
+                    Vec miterLeft, miterRight;
+                    bool leftOk = TryMiterPoint(point, -nIn, -nOut, dirIn, dirOut,
+                        radius, options.MiterLimit, out miterLeft);
+                    bool rightOk = TryMiterPoint(point, nIn, nOut, dirIn, dirOut,
+                        radius, options.MiterLimit, out miterRight);
 
-                    rightPts.Add(point + nIn);
-                    Vec miterRight;
-                    if (TryMiterPoint(point, nIn, nOut, dirIn, dirOut, radius, options.MiterLimit, out miterRight))
+                    if (leftOk && rightOk)
+                    {
+                        leftPts.Add(point - nIn);
+                        leftPts.Add(miterLeft);
+                        leftPts.Add(point - nOut);
+                        rightPts.Add(point + nIn);
                         rightPts.Add(miterRight);
-                    rightPts.Add(point + nOut);
+                        rightPts.Add(point + nOut);
+
+                        prevLeftPoint = leftPts[leftPts.Count - 1];
+                        prevRightPoint = rightPts[rightPts.Count - 1];
+                        prevPressure = pressure;
+                        prevVector = vector;
+                        continue;
+                    }
+                }
+
+                if (sharpTurn && !isLastPoint)
+                {
+                    // 沿实际转角补圆弧：左右两侧同时转，折笔处笔迹始终是连续的一整段。
+                    Vec nIn = Vec.Per(vector) * radius;
+                    int steps = (int)Math.Ceiling(Math.Abs(turnAngle) / 0.15);
+                    if (steps < 2) steps = 2;
+                    if (steps > 16) steps = 16;
+                    for (int s = 0; s <= steps; s++)
+                    {
+                        double angle = turnAngle * s / steps;
+                        Vec n = Vec.RotateAround(nIn, new Vec(0, 0), angle);
+                        leftPts.Add(point - n);
+                        rightPts.Add(point + n);
+                    }
 
                     prevLeftPoint = leftPts[leftPts.Count - 1];
                     prevRightPoint = rightPts[rightPts.Count - 1];
@@ -348,30 +389,6 @@ namespace PPTService.Next.Overlay.Services
                     prevVector = vector;
                     continue;
                 }
-
-                if (isPointSharpCorner || isNextPointSharpCorner)
-                {
-                    Vec offset = Vec.Per(prevVector) * radius;
-                    Vec tempLeft = point;
-                    Vec tempRight = point;
-
-                    for (int s = 0; s <= CornerCapSegments; s++)
-                    {
-                        double tt = (double)s / CornerCapSegments;
-                        tempLeft = Vec.RotateAround(point - offset, point, FixedPi * tt);
-                        tempRight = Vec.RotateAround(point + offset, point, FixedPi * -tt);
-                        leftPts.Add(tempLeft);
-                        rightPts.Add(tempRight);
-                    }
-
-                    prevLeftPoint = tempLeft;
-                    prevRightPoint = tempRight;
-
-                    if (isNextPointSharpCorner) isPrevPointSharpCorner = true;
-                    continue;
-                }
-
-                isPrevPointSharpCorner = false;
 
                 if (isLastPoint)
                 {
@@ -384,14 +401,17 @@ namespace PPTService.Next.Overlay.Services
                 Vec normal = Vec.Per(Vec.Lerp(nextVector, vector, nextDpr)) * radius;
 
                 Vec tempLeftPoint = point - normal;
-                if (i <= 1 || Vec.Dist2(prevLeftPoint, tempLeftPoint) > size * smoothing * (size * smoothing))
+                // 阈值与上游 perfect-freehand 一致（比较的是距离的平方）。
+                // 原来多乘了一次 size*smoothing，粗笔时阈值被放大到 ~20px，
+                // 轮廓只剩稀疏的顶点，慢慢画就是一节一节的折线（肉眼看到的“锯齿”）。
+                if (i <= 1 || Vec.Dist2(prevLeftPoint, tempLeftPoint) > size * smoothing)
                 {
                     leftPts.Add(tempLeftPoint);
                     prevLeftPoint = tempLeftPoint;
                 }
 
                 Vec tempRightPoint = point + normal;
-                if (i <= 1 || Vec.Dist2(prevRightPoint, tempRightPoint) > size * smoothing * (size * smoothing))
+                if (i <= 1 || Vec.Dist2(prevRightPoint, tempRightPoint) > size * smoothing)
                 {
                     rightPts.Add(tempRightPoint);
                     prevRightPoint = tempRightPoint;

@@ -23,6 +23,15 @@ namespace PPTService.Next.Overlay.Services
         public const double Smoothing = 0.5;
         public const double Streamline = 0.5;
 
+        /// <summary>荧光笔颜色透明度：0x88 叠在幻灯片上偏深，压到 0x55（约 33%）更像马克笔。</summary>
+        public const byte HighlighterAlpha = 0x55;
+
+        /// <summary>速度造成的变粗上限（直径）：最粗最多比最快时粗 5px，慢写仍然看得出变粗。</summary>
+        public const double MaxWidthVariation = 5.0;
+
+        /// <summary>“中”风格模拟压力的上限，与 Create 里传给引擎的值保持一致。</summary>
+        private const double SimulatedPressureMax = 0.3;
+
         public static InkStyle ParseStyle(string value)
         {
             if (string.Equals(value, "mixed", StringComparison.OrdinalIgnoreCase)) return InkStyle.Mixed;
@@ -81,13 +90,38 @@ namespace PPTService.Next.Overlay.Services
         }
 
         /// <summary>
-        /// 打点/极短笔画没有可信的速度数据，按慢速档画，避免比慢写笔画还粗。
-        /// “中”与荧光笔保持原宽度。
+        /// 打点/极短笔画没有可信的速度数据，用“最粗一档”画，
+        /// 但不能超过整笔允许的粗细范围，否则点会比笔画粗出一大截、糊成一坨。
         /// </summary>
         public static double ShortStrokeWidth(double width, InkStyle style, bool highlighter)
         {
-            if (highlighter || style != InkStyle.Mixed) return width;
-            return width * MypaintPainter.BandWidthScale(0);
+            double minDiameter, maxDiameter;
+            WidthBand(width, style, highlighter, out minDiameter, out maxDiameter);
+            return maxDiameter;
+        }
+
+        /// <summary>
+        /// 当前笔宽下允许的笔画直径范围。最快时是基准（最细），写慢可以变粗，
+        /// 但变粗的幅度最多 <see cref="MaxWidthVariation"/> px：
+        /// 快起笔、慢收笔时笔画会自然变粗，又不会因为慢写糊成一坨。
+        /// </summary>
+        public static void WidthBand(double width, InkStyle style, bool highlighter,
+            out double minDiameter, out double maxDiameter)
+        {
+            double size = Math.Max(1.0, width);
+            if (highlighter)
+            {
+                minDiameter = maxDiameter = size;
+                return;
+            }
+
+            // “中”与“中/英”共用同一套速度档位：慢 0.82、中 0.60、快 0.40。
+            minDiameter = size * MypaintPainter.BandWidthScale(2);
+            maxDiameter = size * MypaintPainter.BandWidthScale(0);
+
+            // 只压“变粗”的一侧：细的基准不动，粗的上限 = 最细 + 允许的变粗幅度。
+            if (maxDiameter > minDiameter + MaxWidthVariation)
+                maxDiameter = minDiameter + MaxWidthVariation;
         }
 
         /// <summary>笔画总长度，用来判断打点和短笔画的笔锋衰减。</summary>
@@ -105,13 +139,15 @@ namespace PPTService.Next.Overlay.Services
         }
 
         /// <summary>
-        /// “中/英”把逐点笔宽系数编码在压感字段里（0.5=满宽，1=最细）；
-        /// 矢量轮廓用它换算成 perfect-freehand 的输入压力（0.5=满宽，1=最粗）。
-        /// 轮廓的 thinning 取 1，半径正好等于“笔宽 × 系数 / 2”，三档宽度是精确值。
+        /// 压感字段里存的是逐点笔宽系数（0.5=满宽，1=最细），两种画笔共用同一套换算：
+        /// 轮廓 thinning 取 1，半径 = 笔宽 × 系数 / 2，速度档位就是最终粗细。
+        /// 旧版“中”笔画把该字段固定写成 0.5，这里按中档 0.60 解释，保持旧批注观感。
         /// </summary>
         public static float VectorPressure(float encodedScale, double width, InkStyle style)
         {
-            if (style != InkStyle.Mixed) return 0.5f;
+            if (style == InkStyle.Chinese && Math.Abs(encodedScale - 0.5f) < 0.001f)
+                return MypaintPainter.BandWidthScale(1) * 0.5f;
+
             float scale = MypaintPainter.DecodeWidthScaleValue(encodedScale, (float)width);
             return Math.Max(0f, Math.Min(0.5f, scale * 0.5f));
         }
@@ -120,17 +156,19 @@ namespace PPTService.Next.Overlay.Services
             double pathLength = double.MaxValue, InkStyle style = InkStyle.Chinese)
         {
             double size = Math.Max(1.0, width);
+
+            // 速度造成的变粗幅度统一限制在 MaxWidthVariation 以内，实时预览、落笔重绘、导出共用同一份范围。
+            double minDiameter, maxDiameter;
+            WidthBand(size, style, highlighter, out minDiameter, out maxDiameter);
             // 12px 以内保持短笔锋；12~20px 平滑加长，粗笔不会像被削尖一样机械。
             double thick = Math.Max(0, Math.Min(1, (size - 12) / 8.0));
             // 很短的一笔（近似打点）如果保留完整笔锋，会缩成一个奇怪的尖角，
             // 这里把笔锋缩到 30%（减轻 70%）。
             double taper = pathLength < Math.Max(8, size * 2) ? 0.3 : 1.0;
 
-            // 三种风格的差异集中在这里；中文完全保持 1.6.1 的手感。
-            double smoothing = Smoothing;
-            double streamline = Streamline;
-            double thinning = PenThinning;
-            double pressureMax = 0.3;
+            // 两种画笔的粗细都由速度档位逐点决定，引擎不再自己模拟压力。
+            double thinning = 1.0;
+            double pressureMax = SimulatedPressureMax;
             double taperScale = 1.0;
             bool miter = false;
             double miterLimit = 2.0;
@@ -140,9 +178,6 @@ namespace PPTService.Next.Overlay.Services
             {
                 case InkStyle.Mixed:
                     // 测试项：轮廓、折角与“中”一致，只去掉起笔裁剪。
-                    // 笔宽改由速度三档逐点决定，所以关掉模拟压力（见下方 SimulatePressure），
-                    // 并把 thinning 设为 1，让 radius = 笔宽 × 系数 / 2。
-                    thinning = 1.0;
                     skipLeading = false;
                     // 直角补角：不开会在 90° 折角处被两侧法线“咬掉”一块，看起来像笔画折断。
                     miter = true;
@@ -170,11 +205,10 @@ namespace PPTService.Next.Overlay.Services
             {
                 Size = size,
                 Thinning = highlighter ? HighlighterThinning : thinning,
-                Smoothing = highlighter ? Smoothing : smoothing,
-                Streamline = highlighter ? Streamline : streamline,
-                // “中”用模拟压力；“中/英”的粗细已经由三档速度逐点给定了。
-                SimulatePressure = !highlighter && style != InkStyle.Mixed,
-                // 慢笔压力封顶：慢写保持基准粗细，快写仍然变细。
+                Smoothing = Smoothing,
+                Streamline = Streamline,
+                // “中”与“中/英”都按速度档位给笔宽，不再由引擎模拟压力。
+                SimulatePressure = false,
                 SimulatedPressureMax = highlighter ? 1.0 : pressureMax,
                 Last = last,
                 // 起笔一点点笔锋，收笔保留一小段 taper；粗笔用更长的笔锋。
@@ -184,7 +218,10 @@ namespace PPTService.Next.Overlay.Services
                 StartTaperExponent = size > 12 ? 0.65 : 1.0,
                 Miter = !highlighter && miter,
                 MiterLimit = miterLimit,
-                SkipLeadingLength = highlighter || skipLeading
+                SkipLeadingLength = highlighter || skipLeading,
+                // 笔宽只允许在 [minDiameter, maxDiameter] 内变化，超出部分由引擎逐点夹住。
+                RadiusMin = minDiameter / 2.0,
+                RadiusMax = maxDiameter / 2.0
             };
         }
     }
