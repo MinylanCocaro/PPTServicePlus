@@ -56,6 +56,8 @@ namespace PPTService.Next.Overlay
             {
                 try
                 {
+                    // 导出图片期间冻结层级维护，避免 250ms 一次的 SetWindowPos 造成闪烁。
+                    if (ZOrderGuard.Frozen) return;
                     TickGuard();
                 }
                 catch (Exception ex)
@@ -189,6 +191,9 @@ namespace PPTService.Next.Overlay
             if (HasShowWindow() && Native.Win32.IsWindow(showHwnd))
             {
                 _missingShow = 0;
+                // 导出图片期间冻结全部位置/层级维护：PowerPoint 此刻在忙，
+                // 反复 SetWindowPos 会让覆盖层不停重绘，表现为“导出时一直闪烁”。
+                if (ZOrderGuard.Frozen) return;
                 if (_toolbar != null && _toolbar.IsVisible)
                     _toolbar.RefreshPosition();
                 if (_pageLeft == null || _pageRight == null)
@@ -214,7 +219,7 @@ namespace PPTService.Next.Overlay
                     }
                 }
             }
-            else if (++_missingShow >= 4)
+            else if (!ZOrderGuard.Frozen && ++_missingShow >= 4)
             {
                 // WPS 在切换动画/全屏时可能瞬间返回 0 个放映窗口，多等几轮。
                 // 放映结束后窗口句柄可能仍被 PowerPoint 保留，不能只靠句柄判断。
@@ -236,6 +241,8 @@ namespace PPTService.Next.Overlay
             Post(delegate
             {
                 if (_stopping || _session == null || !_session.IsShowActive) return;
+                // 导出图片期间不重排放映窗口层级。
+                if (ZOrderGuard.Frozen) return;
                 IntPtr show = _session.ShowHwnd;
                 if (show == IntPtr.Zero || hwnd == show || !Native.Win32.IsWindow(show)) return;
 

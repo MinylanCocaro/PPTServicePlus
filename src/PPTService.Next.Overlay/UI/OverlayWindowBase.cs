@@ -7,6 +7,31 @@ using PPTService.Next.Overlay.Native;
 
 namespace PPTService.Next.Overlay.UI
 {
+    /// <summary>
+    /// 全局 z 序冻结开关。导出图片这类需要独占屏幕、又会让 PowerPoint 长时间忙的操作期间，
+    /// 暂停所有“保持置顶 / 维护层级”的定时器，操作结束后恢复。
+    /// 用计数支持嵌套，最外层退出时才真正恢复。
+    /// </summary>
+    public static class ZOrderGuard
+    {
+        private static int _depth;
+
+        public static bool Frozen
+        {
+            get { return _depth > 0; }
+        }
+
+        public static void Freeze()
+        {
+            _depth++;
+        }
+
+        public static void Thaw()
+        {
+            if (_depth > 0) _depth--;
+        }
+    }
+
     public abstract class OverlayWindowBase : Window
     {
         protected IntPtr OwnerHandle;
@@ -82,6 +107,8 @@ namespace PPTService.Next.Overlay.UI
             };
             _topmostTimer.Tick += (s, e) =>
             {
+                // 导出图片期间不抢 z 序：反复 SetWindowPos 会让分层窗口不停重绘。
+                if (ZOrderGuard.Frozen) return;
                 try { Win32.SetTopmost(Hwnd); }
                 catch { }
             };
@@ -172,6 +199,8 @@ namespace PPTService.Next.Overlay.UI
 
         public void RefreshBounds()
         {
+            if (ZOrderGuard.Frozen) return;
+
             RECT rect;
             if (Win32.TryGetWindowRect(OwnerHandle, out rect))
             {

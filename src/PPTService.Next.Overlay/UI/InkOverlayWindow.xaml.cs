@@ -2144,31 +2144,43 @@ namespace PPTService.Next.Overlay.UI
 
         private void Save_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new SaveFileDialog
-            {
-                Filter = "PNG 图片|*.png",
-                FileName = "批注-" + SafeName(_session.DeckTitle) + "-" + _index + ".png"
-            };
-            if (dialog.ShowDialog() != true) return;
+            if (ZOrderGuard.Frozen) return;
 
-            BitmapSource background = null;
-            if (!_whiteboard)
+            // 导出期间冻结所有置顶保持 / 层级维护：PowerPoint 取出幻灯片很慢，
+            // 各种 250~900ms 的 SetWindowPos 会叠成持续闪烁。
+            ZOrderGuard.Freeze();
+            try
             {
-                try
+                var dialog = new SaveFileDialog
                 {
-                    string path = Path.Combine(AppPaths.Temp, "export-" + Guid.NewGuid().ToString("N") + ".png");
-                    _session.ExportSlide(_index, path, 1600, 900);
-                    background = InkStore.LoadBitmap(path);
-                    try { File.Delete(path); } catch { }
-                }
-                catch (Exception ex)
+                    Filter = "PNG 图片|*.png",
+                    FileName = "批注-" + SafeName(_session.DeckTitle) + "-" + _index + ".png"
+                };
+                if (dialog.ShowDialog() != true) return;
+
+                BitmapSource background = null;
+                if (!_whiteboard)
                 {
-                    Log.Error("导出批注底图失败", ex);
+                    try
+                    {
+                        string path = Path.Combine(AppPaths.Temp, "export-" + Guid.NewGuid().ToString("N") + ".png");
+                        _session.ExportSlide(_index, path, 1600, 900);
+                        background = InkStore.LoadBitmap(path);
+                        try { File.Delete(path); } catch { }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error("导出批注底图失败", ex);
+                    }
                 }
+
+                var image = InkStore.Render(background, Ink.Strokes, 1600, 900, Colors.White);
+                InkStore.SavePng(image, dialog.FileName);
             }
-
-            var image = InkStore.Render(background, Ink.Strokes, 1600, 900, Colors.White);
-            InkStore.SavePng(image, dialog.FileName);
+            finally
+            {
+                ZOrderGuard.Thaw();
+            }
         }
 
         private void Close_Click(object sender, RoutedEventArgs e)
