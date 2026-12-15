@@ -1753,6 +1753,12 @@ namespace PPTService.Next.Overlay.UI
             _widthWindow.Content = WidthPanel;
             WidthPanel.Visibility = Visibility.Visible;
 
+            // 面板自带 20px 模糊 + 4px 偏移的投影，窗口如果只按内容尺寸开，
+            // 投影和最后一行数值都会被窗口边界裁掉，表现就是“面板显示不全”。
+            // 先给四周留出投影余量再测量（DesiredSize 已含 Margin），
+            // 窗口再按内容自动定尺寸，标题 / ± / 滑杆 / 数值四行永远完整。
+            const double shadowMargin = 16;
+            WidthPanel.Margin = new Thickness(shadowMargin);
             WidthPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Size size = WidthPanel.DesiredSize;
             double w = Math.Max(120, size.Width);
@@ -1779,8 +1785,10 @@ namespace PPTService.Next.Overlay.UI
             }
             catch { }
 
-            _widthWindow.Width = w;
-            _widthWindow.Height = h;
+            // 尺寸交给内容自己决定，避免任何 DPI/边框误差把内容裁掉。
+            _widthWindow.SizeToContent = SizeToContent.WidthAndHeight;
+            _widthWindow.Width = double.NaN;
+            _widthWindow.Height = double.NaN;
             _widthWindow.Left = x;
             _widthWindow.Top = y;
             if (!_widthWindow.IsVisible) _widthWindow.Show();
@@ -1809,6 +1817,7 @@ namespace PPTService.Next.Overlay.UI
 
             _widthWindow.Hide();
             _widthWindow.Content = null;
+            WidthPanel.Margin = new Thickness(0);
             WidthPanel.Visibility = Visibility.Collapsed;
             RootLayer.Children.Add(WidthPanel);
         }
