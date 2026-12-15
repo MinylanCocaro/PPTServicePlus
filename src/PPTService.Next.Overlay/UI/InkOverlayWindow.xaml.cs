@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Windows;
@@ -95,6 +95,13 @@ namespace PPTService.Next.Overlay.UI
                 new MouseButtonEventHandler(Window_PreviewMouseDown), true);
             RootLayer.AddHandler(PreviewTouchDownEvent,
                 new EventHandler<TouchEventArgs>(Window_PreviewTouchDown), true);
+
+            // 换显示器、改分辨率、投影比例不同导致窗口尺寸变化时重新贴合面板，
+            // 保证它始终在工具条上方居中、且不会被裁到屏幕外。
+            RootLayer.SizeChanged += (s, e) =>
+            {
+                if (WidthOpen) PlaceWidthPanel();
+            };
             // 粗细滑杆不走 Thumb 拖动：弹层是独立窗口，鼠标捕获不可靠，
             // 直接在外层面板上跟踪按下/移动/抬起。
             WidthPanel.AddHandler(PreviewMouseMoveEvent,
@@ -397,6 +404,7 @@ namespace PPTService.Next.Overlay.UI
             if (_handMode)
             {
                 e.Handled = true;
+                Log.Info("[nav] 画面手模式点击 -> Next");
                 _session.Next();
                 return;
             }
@@ -1534,7 +1542,8 @@ namespace PPTService.Next.Overlay.UI
             ApplyMode(_mode == ToolMode.Highlighter ? ToolMode.Highlighter : ToolMode.Pen);
 
             // 和圆点合并：点预设除了套用这一档，也把同一个面板打开，接着拖滑杆/按 +/- 微调。
-            OpenWidthPopup();
+            // 延迟到本次点击处理完再打开，避免同一次点击被当成“点了外面”而立刻收起。
+            OpenWidthPopupDeferred();
         }
 
         private void WidthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1557,7 +1566,7 @@ namespace PPTService.Next.Overlay.UI
         private void WidthCustom_Click(object sender, RoutedEventArgs e)
         {
             if (WidthOpen) CloseWidthPopup();
-            else OpenWidthPopup();
+            else OpenWidthPopupDeferred();
         }
 
         /// <summary>面板里的 -/+ 按钮，保证鼠标一定能改大小。</summary>
@@ -1689,8 +1698,7 @@ namespace PPTService.Next.Overlay.UI
             if (BtnStyleChinese == null) return;
             BtnStyleChinese.IsChecked = _style == InkStyle.Chinese;
             BtnStyleMixed.IsChecked = _style == InkStyle.Mixed;
-            if (BtnMore != null)
-                BtnMore.Content = _style == InkStyle.Mixed ? "中/英" : "中";
+            // 工具条上的按钮固定显示“更多⋯”，当前风格由面板里的两个开关表示。
             UpdateEngineText();
         }
 
@@ -1707,7 +1715,6 @@ namespace PPTService.Next.Overlay.UI
         }
 
         private bool _widthDragging;
-        private WidthPanelWindow _widthWindow;
         private bool _skipSurfaceDown;
         private DispatcherTimer _skipSurfaceTimer;
 
@@ -1734,80 +1741,56 @@ namespace PPTService.Next.Overlay.UI
             // 面板跟随当前工具：画笔显示画笔大小，荧光笔显示荧光笔大小。
             SyncWidthControls();
 
-            if (_widthWindow == null) _widthWindow = new WidthPanelWindow();
-
-            // 关键：把面板窗口挂到宿主窗口（StageWindow）下面做 owned window。
-            // 覆盖层本身是置顶窗口，只靠 SetTopmost 不能保证面板在它上面；
-            // owned window 永远压在宿主之上，点击才不会穿透回覆盖层把面板关掉。
-            try
-            {
-                Window host = Window.GetWindow(RootLayer);
-                if (host != null && !ReferenceEquals(host, _widthWindow))
-                    _widthWindow.Owner = host;
-            }
-            catch { }
-
-            // 面板从根节点临时搬到独立置顶窗口：点击不再经过覆盖层。
-            var parent = WidthPanel.Parent as Panel;
-            if (parent != null) parent.Children.Remove(WidthPanel);
-            _widthWindow.Content = WidthPanel;
+            // 默认位置由 XAML 固定为“工具条正上方居中”，这里只负责显示；
+            // 随后按窗口真实尺寸做一次边界修正（见 PlaceWidthPanel），
+            // 屏幕比例异常/窗口很窄时也不会被裁到屏幕外。
             WidthPanel.Visibility = Visibility.Visible;
-
-            // 面板自带 20px 模糊 + 4px 偏移的投影，窗口如果只按内容尺寸开，
-            // 投影和最后一行数值都会被窗口边界裁掉，表现就是“面板显示不全”。
-            // 先给四周留出投影余量再测量（DesiredSize 已含 Margin），
-            // 窗口再按内容自动定尺寸，标题 / ± / 滑杆 / 数值四行永远完整。
-            const double shadowMargin = 16;
-            WidthPanel.Margin = new Thickness(shadowMargin);
-            WidthPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Size size = WidthPanel.DesiredSize;
-            double w = Math.Max(120, size.Width);
-            double h = Math.Max(60, size.Height);
-
-            double x = 0;
-            double y = 0;
-            try
-            {
-                // 锚点在工具条 Viewbox 里会被缩放，PointToScreen 拿到的是物理像素，
-                // 换算回 DIP 后再放到面板正上方。
-                Point screen = WidthPresetAnchor.PointToScreen(
-                    new Point(WidthPresetAnchor.ActualWidth / 2, 0));
-                DpiScale dpi = VisualTreeHelper.GetDpi(this);
-                double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
-                double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
-
-                x = screen.X / sx - w / 2;
-                y = screen.Y / sy - h - 8;
-
-                Rect work = SystemParameters.WorkArea;
-                x = Math.Max(work.Left, Math.Min(work.Right - w, x));
-                y = Math.Max(work.Top, Math.Min(work.Bottom - h, y));
-            }
-            catch { }
-
-            // 尺寸交给内容自己决定，避免任何 DPI/边框误差把内容裁掉。
-            _widthWindow.SizeToContent = SizeToContent.WidthAndHeight;
-            _widthWindow.Width = double.NaN;
-            _widthWindow.Height = double.NaN;
-            _widthWindow.Left = x;
-            _widthWindow.Top = y;
-            if (!_widthWindow.IsVisible) _widthWindow.Show();
-            ForceWidthWindowTopmost();
+            PlaceWidthPanel();
+            Dispatcher.BeginInvoke(new Action(PlaceWidthPanel),
+                System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
-        /// <summary>覆盖层是置顶窗口，面板窗口也必须置顶，否则会被压在下面吃不到鼠标。</summary>
-        private void ForceWidthWindowTopmost()
+        /// <summary>
+        /// 把面板摆在工具条正上方居中，并夹进窗口边界。
+        /// 只有拿到有效尺寸才计算：首次打开时 ActualWidth/Height 可能是 0，
+        /// 用 0 去夹取会把面板压到左上角——这正是之前“面板跑到上面”的原因。
+        /// </summary>
+        private void PlaceWidthPanel()
         {
-            if (_widthWindow == null) return;
-            try
-            {
-                IntPtr hwnd = new WindowInteropHelper(_widthWindow).Handle;
-                if (hwnd == IntPtr.Zero) return;
-                int ex = Win32.GetWindowLong(hwnd, Win32.GWL_EXSTYLE);
-                Win32.SetWindowLong(hwnd, Win32.GWL_EXSTYLE, ex | Win32.WS_EX_TOPMOST);
-                Win32.SetTopmost(hwnd);
-            }
-            catch { }
+            if (!WidthOpen) return;
+
+            double availW = RootLayer.ActualWidth;
+            double availH = RootLayer.ActualHeight;
+            if (availW <= 1 || availH <= 1) return;
+
+            WidthPanel.Margin = new Thickness(0);
+            WidthPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double w = WidthPanel.DesiredSize.Width;
+            double h = WidthPanel.DesiredSize.Height;
+            if (w <= 1 || h <= 1) return;
+
+            // 水平居中；垂直压在工具条上方（工具条底边距 26 + 高度约 56，再留 10）。
+            double left = (availW - w) / 2;
+            double top = availH - 26 - 56 - 10 - h;
+
+            // 窗口比面板还小时贴左上角，保证整块内容始终可见、可点。
+            left = Math.Max(8, Math.Min(availW - w - 8, left));
+            top = Math.Max(8, Math.Min(availH - h - 8, top));
+
+            WidthPanel.HorizontalAlignment = HorizontalAlignment.Left;
+            WidthPanel.VerticalAlignment = VerticalAlignment.Top;
+            WidthPanel.Margin = new Thickness(Math.Round(left), Math.Round(top), 0, 0);
+        }
+
+        /// <summary>
+        /// 延迟到本次输入处理结束后再打开：1.6.1 的做法。
+        /// 同步打开会让面板在“同一次点击”尚未结束时出现，紧接着的抬起/命中
+        /// 判定就可能把它当成“点了外面”，表现就是面板一闪就没。
+        /// </summary>
+        private void OpenWidthPopupDeferred()
+        {
+            Dispatcher.BeginInvoke(new Action(OpenWidthPopup),
+                System.Windows.Threading.DispatcherPriority.Input);
         }
 
         private void CloseWidthPopup()
@@ -1815,38 +1798,51 @@ namespace PPTService.Next.Overlay.UI
             if (!WidthOpen) return;
             if (_widthDragging) EndWidthDrag();
 
-            _widthWindow.Hide();
-            _widthWindow.Content = null;
-            WidthPanel.Margin = new Thickness(0);
             WidthPanel.Visibility = Visibility.Collapsed;
-            RootLayer.Children.Add(WidthPanel);
         }
 
         private bool WidthOpen
         {
-            get { return _widthWindow != null && _widthWindow.IsVisible; }
+            get { return WidthPanel.Visibility == Visibility.Visible; }
         }
 
-        /// <summary>点击坐标（DIP）是否落在独立的粗细面板窗口上。</summary>
-        private bool IsOverWidthWindow(Point clientPoint)
+        /// <summary>
+        /// 兜底翻页：鼠标捕获（画布/滑杆）没释放时，点击会被直接送到捕获元素，
+        /// 翻页按钮收不到这一下，表现就是“先点了别处，再点翻页要两次”。
+        /// RootLayer 的 Preview 事件一定能收到，这里用 Mouse.DirectlyOver
+        /// （按指针实际位置命中，不受捕获影响）判断是不是点在翻页按钮上，是就直接翻。
+        /// </summary>
+        private bool TurnPageFromPointer()
         {
-            if (_widthWindow == null || !_widthWindow.IsVisible) return false;
-            try
+            var dep = Mouse.DirectlyOver as DependencyObject;
+            while (dep != null)
             {
-                Point screen = PointToScreen(clientPoint);
-                DpiScale dpi = VisualTreeHelper.GetDpi(this);
-                double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
-                double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+                var button = dep as Button;
+                if (button != null)
+                {
+                    string tag = button.Tag as string;
+                    if (tag != "nav-prev" && tag != "nav-next") return false;
 
-                var rect = new Rect(_widthWindow.Left, _widthWindow.Top,
-                    _widthWindow.ActualWidth, _widthWindow.ActualHeight);
-                return rect.Contains(new Point(screen.X / sx, screen.Y / sy));
+                    // 捕获还留在画布/滑杆上时先释放，否则后续点击还会被继续吞掉。
+                    if (Mouse.Captured != null) Mouse.Capture(null);
+
+                    TurnPage(tag == "nav-prev" ? -1 : 1, "overlay-preview");
+                    return true;
+                }
+                dep = VisualTreeHelper.GetParent(dep);
             }
-            catch { return false; }
+            return false;
         }
 
         private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
+            // 翻页按钮优先，即使画布/滑杆还握着鼠标捕获也不会漏掉这一下。
+            bool navHit = TurnPageFromPointer();
+            Log.Info($"[nav] down hit={navHit} captured={(Mouse.Captured == null ? "none" : Mouse.Captured.GetType().Name)}" +
+                     $" over={(Mouse.DirectlyOver == null ? "none" : Mouse.DirectlyOver.GetType().Name)}" +
+                     $" src={(e.OriginalSource == null ? "none" : e.OriginalSource.GetType().Name)}");
+            if (navHit) return;
+
             bool widthOpen = WidthOpen;
             bool moreOpen = MorePanel.Visibility == Visibility.Visible;
             if (!widthOpen && !moreOpen) return;
@@ -1854,9 +1850,7 @@ namespace PPTService.Next.Overlay.UI
             var node = e.OriginalSource as DependencyObject;
 
             if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
-            // 兜底：面板窗口万一被压在覆盖层下面，点击会穿透到这里；
-            // 只要坐标落在面板窗口上，就不要把它关掉。
-            if (widthOpen && IsOverWidthWindow(e.GetPosition(this))) return;
+            if (widthOpen && WidthPanel.IsMouseOver) return;
             if (moreOpen && IsWithin(node, MorePanel)) return;
 
             // 工具栏上的圆点/粗细预设/更多按钮自己负责开关，别在这里先关再被它打开。
@@ -1876,7 +1870,7 @@ namespace PPTService.Next.Overlay.UI
 
             var node = e.OriginalSource as DependencyObject;
             if (widthOpen && IsInsideWidthPanel(e.OriginalSource)) return;
-            if (widthOpen && IsOverWidthWindow(e.GetTouchPoint(this).Position)) return;
+            if (widthOpen && WidthPanel.IsMouseOver) return;
             if (moreOpen && IsWithin(node, MorePanel)) return;
             if (IsWithin(node, WidthPresetAnchor) || IsWithin(node, BtnMore)) return;
 
@@ -2069,15 +2063,34 @@ namespace PPTService.Next.Overlay.UI
             SaveCurrentPage();
         }
 
-        private void Prev_Click(object sender, RoutedEventArgs e)
-        {
-            _session.Previous();
-            ScheduleReload();
-        }
+        // 翻页按钮在按下时就响应（MouseDown），随后的 Click 由 300ms 去重吃掉：
+        // 以前只挂 Click，鼠标抬起时如果焦点/层级刚好变化，这一下就丢了，表现是“要点两下”。
+        private DateTime _lastPageTurnAt = DateTime.MinValue;
 
-        private void Next_Click(object sender, RoutedEventArgs e)
+        private void Prev_Press(object sender, MouseButtonEventArgs e) { TurnPage(-1, "press"); }
+
+        private void Next_Press(object sender, MouseButtonEventArgs e) { TurnPage(1, "press"); }
+
+        private void Prev_Click(object sender, RoutedEventArgs e) { TurnPage(-1, "click"); }
+
+        private void Next_Click(object sender, RoutedEventArgs e) { TurnPage(1, "click"); }
+
+        /// <summary>
+        /// 走 PowerPoint 原生翻页语义：页内还有动画时，第一下推进动画，动画走完才换页。
+        /// 这里只负责“这一下不丢”，不改变 PowerPoint 的行为。
+        /// </summary>
+        private void TurnPage(int delta, string from)
         {
-            _session.Next();
+            if ((DateTime.UtcNow - _lastPageTurnAt).TotalMilliseconds < 300)
+            {
+                Log.Info($"[nav] TurnPage {delta} 去重忽略 ({from})");
+                return;
+            }
+            _lastPageTurnAt = DateTime.UtcNow;
+            Log.Info($"[nav] TurnPage {delta} ({from})");
+
+            if (delta < 0) _session.Previous();
+            else _session.Next();
             ScheduleReload();
         }
 
@@ -2100,7 +2113,9 @@ namespace PPTService.Next.Overlay.UI
                         return;
                     }
 
-                    if (++_reloadAttempts >= 12) _reloadTimer.Stop();
+                    // PowerPoint 切页后在忙的时候可能一两秒才更新 CurrentShowPosition，
+                    // 只等约 1 秒会漏掉，这里放宽到约 2.7 秒。
+                    if (++_reloadAttempts >= 30) _reloadTimer.Stop();
                 };
             }
 
@@ -2187,7 +2202,7 @@ namespace PPTService.Next.Overlay.UI
             StopStraightenWatch();
             if (_reloadTimer != null) _reloadTimer.Stop();
             _pendingSlideIndex = 0;
-            if (_widthWindow != null && _widthWindow.IsVisible) CloseWidthPopup();
+            if (WidthOpen) CloseWidthPopup();
             if (MorePanel != null) MorePanel.Visibility = Visibility.Collapsed;
             SaveCurrentPage();
             try { _session.SetPointer(PointerMode.None); } catch { }
@@ -2246,36 +2261,4 @@ namespace PPTService.Next.Overlay.UI
         }
     }
 
-    /// <summary>
-    /// 粗细面板用的置顶小窗口：独立 HWND + WS_EX_NOACTIVATE，
-    /// 既不会被覆盖层压住，也不会把 PowerPoint 的焦点抢走。
-    /// </summary>
-    internal sealed class WidthPanelWindow : Window
-    {
-        public WidthPanelWindow()
-        {
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            AllowsTransparency = true;
-            Background = Brushes.Transparent;
-            ShowInTaskbar = false;
-            ShowActivated = false;
-            Topmost = true;
-            WindowStartupLocation = WindowStartupLocation.Manual;
-        }
-
-        protected override void OnSourceInitialized(EventArgs e)
-        {
-            base.OnSourceInitialized(e);
-            try
-            {
-                IntPtr handle = new WindowInteropHelper(this).Handle;
-                int ex = Win32.GetWindowLong(handle, Win32.GWL_EXSTYLE);
-                Win32.SetWindowLong(handle, Win32.GWL_EXSTYLE,
-                    ex | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOPMOST);
-                Win32.SetTopmost(handle);
-            }
-            catch { }
-        }
-    }
 }

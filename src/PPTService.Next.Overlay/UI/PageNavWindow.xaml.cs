@@ -85,15 +85,40 @@ namespace PPTService.Next.Overlay.UI
             catch { }
         }
 
-        private void Prev_Click(object sender, RoutedEventArgs e)
+        // 与工具条翻页一致：按下即响应，Click 由 300ms 去重吃掉，避免“要点两下”。
+        private DateTime _lastTurnAt = DateTime.MinValue;
+
+        /// <summary>
+        /// 鼠标捕获没释放时点击会被送到捕获元素，按钮收不到。
+        /// 窗口级 Preview（隧道起点）一定收得到，用 IsMouseOver（按指针实际位置）
+        /// 判断落在哪个按钮上，先释放捕获再翻页。
+        /// </summary>
+        private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            _session.Previous();
-            ScheduleRefresh();
+            bool prev = PrevButton.IsMouseOver;
+            bool next = NextButton.IsMouseOver;
+            if (!prev && !next) return;
+
+            if (Mouse.Captured != null) Mouse.Capture(null);
+            Turn(prev ? -1 : 1);
         }
 
-        private void Next_Click(object sender, RoutedEventArgs e)
+        private void Prev_Press(object sender, MouseButtonEventArgs e) { Turn(-1); }
+
+        private void Next_Press(object sender, MouseButtonEventArgs e) { Turn(1); }
+
+        private void Prev_Click(object sender, RoutedEventArgs e) { Turn(-1); }
+
+        private void Next_Click(object sender, RoutedEventArgs e) { Turn(1); }
+
+        /// <summary>走 PowerPoint 原生语义（页内动画优先），这里只保证这一下不丢。</summary>
+        private void Turn(int delta)
         {
-            _session.Next();
+            if ((DateTime.UtcNow - _lastTurnAt).TotalMilliseconds < 300) return;
+            _lastTurnAt = DateTime.UtcNow;
+
+            if (delta < 0) _session.Previous();
+            else _session.Next();
             ScheduleRefresh();
         }
 

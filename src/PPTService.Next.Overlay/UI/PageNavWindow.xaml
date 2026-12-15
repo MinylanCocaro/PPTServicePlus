@@ -3,17 +3,18 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:PPTService.Next.Overlay.UI"
         Title="翻页" Width="106" Height="64"
-        ShowActivated="False" MouseEnter="Window_MouseEnter">
+        ShowActivated="False" MouseEnter="Window_MouseEnter"
+        PreviewMouseLeftButtonDown="Window_PreviewMouseDown">
     <Border CornerRadius="16" Background="{StaticResource PanelBrush}"
             BorderBrush="{StaticResource StrokeStrongBrush}" BorderThickness="1" Padding="4" Margin="4">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="PrevButton" Style="{StaticResource IconButton}" Width="41" Height="44"
-                    Click="Prev_Click" ToolTip="上一页">
+                    Click="Prev_Click" PreviewMouseLeftButtonDown="Prev_Press" ToolTip="上一页">
                 <Path Data="{StaticResource IconPrev}" Style="{StaticResource ToolIcon}" Width="13" Height="13" />
             </Button>
             <Border Width="1" Height="18" Background="{StaticResource StrokeBrush}" Margin="2,0" />
             <Button x:Name="NextButton" Style="{StaticResource IconButton}" Width="41" Height="44"
-                    Click="Next_Click" ToolTip="下一页">
+                    Click="Next_Click" PreviewMouseLeftButtonDown="Next_Press" ToolTip="下一页">
                 <Path Data="{StaticResource IconNext}" Style="{StaticResource ToolIcon}" Width="13" Height="13" />
             </Button>
         </StackPanel>

@@ -45,14 +45,14 @@
                     Padding="4" VerticalAlignment="Center" Margin="0,0,8,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource IconButton}" Width="34" Height="40"
-                            Click="Prev_Click" ToolTip="上一页">
+                            Click="Prev_Click" PreviewMouseLeftButtonDown="Prev_Press" Tag="nav-prev" ToolTip="上一页">
                         <Path Data="{StaticResource IconPrev}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
                     </Button>
                     <TextBlock x:Name="PageText" Text="1 / 1" Foreground="{StaticResource TextBrush}"
                                FontFamily="Consolas" FontSize="11" FontWeight="SemiBold"
                                TextAlignment="Center" MinWidth="26" Margin="1,0" VerticalAlignment="Center" />
                     <Button Style="{StaticResource IconButton}" Width="34" Height="40"
-                            Click="Next_Click" ToolTip="下一页">
+                            Click="Next_Click" PreviewMouseLeftButtonDown="Next_Press" Tag="nav-next" ToolTip="下一页">
                         <Path Data="{StaticResource IconNext}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
                     </Button>
                 </StackPanel>
@@ -127,14 +127,10 @@
 
                     <Border Style="{StaticResource SeparatorLine}" />
 
-                    <Button Style="{StaticResource IconButton}" Click="Save_Click" ToolTip="导出当前页为 PNG">
-                        <Path Data="{StaticResource IconExport}" Style="{StaticResource ToolIcon}" />
-                    </Button>
-                    <Border Style="{StaticResource SeparatorLine}" />
+                    <!-- 保存与笔迹风格都收进“更多”面板，工具条上只保留这一个入口。 -->
                     <Button x:Name="BtnMore" Style="{StaticResource IconButton}" Click="More_Click"
-                            Width="Auto" MinWidth="30" Padding="6,0" FontSize="12"
-                            FontFamily="Microsoft YaHei UI" Content="中"
-                            ToolTip="更多：笔迹风格（中 / 中英）" />
+                            FontFamily="Segoe UI Symbol" FontSize="16" Content="⋯"
+                            ToolTip="更多：保存、笔迹风格（中 / 中英）" />
                     <Button Style="{StaticResource IconButton}" Click="Close_Click" ToolTip="关闭批注 (Esc)">
                         <Path Data="{StaticResource IconClose}" Style="{StaticResource ToolIcon}" />
                     </Button>
@@ -147,14 +143,14 @@
                     Padding="4" VerticalAlignment="Center" Margin="0,0,0,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource IconButton}" Width="34" Height="40"
-                            Click="Prev_Click" ToolTip="上一页">
+                            Click="Prev_Click" PreviewMouseLeftButtonDown="Prev_Press" Tag="nav-prev" ToolTip="上一页">
                         <Path Data="{StaticResource IconPrev}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
                     </Button>
                     <TextBlock x:Name="PageTextRight" Text="1 / 1" Foreground="{StaticResource TextBrush}"
                                FontFamily="Consolas" FontSize="11" FontWeight="SemiBold"
                                TextAlignment="Center" MinWidth="26" Margin="1,0" VerticalAlignment="Center" />
                     <Button Style="{StaticResource IconButton}" Width="34" Height="40"
-                            Click="Next_Click" ToolTip="下一页">
+                            Click="Next_Click" PreviewMouseLeftButtonDown="Next_Press" Tag="nav-next" ToolTip="下一页">
                         <Path Data="{StaticResource IconNext}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
                     </Button>
                 </StackPanel>
@@ -162,10 +158,10 @@
             </StackPanel>
         </Viewbox>
 
-        <!-- 自定义画笔/荧光笔大小：面板本体，打开时会临时移到独立的置顶小窗口里。
-             覆盖层本身是 WS_EX_NOACTIVATE 的置顶窗口，Popup 里的点击会被它吃掉，
-             所以面板必须放在自己的顶层窗口里才能可靠接收鼠标。 -->
-            <Border x:Name="WidthPanel" Visibility="Collapsed"
+        <!-- 与 1.6.1 一致：固定在工具条正上方居中，不做任何坐标换算。
+             之前改成“跟随鼠标锚点”反而在首次布局时算出 (0,0)，面板会跑到左上角。 -->
+            <Border x:Name="WidthPanel" Visibility="Collapsed" Panel.ZIndex="30"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,92"
                     Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
                     BorderThickness="1" CornerRadius="14" Padding="14,12,14,10">
                 <Border.Effect>
@@ -200,7 +196,7 @@
 
         <!-- 更多：笔迹风格（中 / 中英），与粗细面板同一套“窗口内浮层”逻辑 -->
         <Border x:Name="MorePanel" Visibility="Collapsed" Panel.ZIndex="21"
-                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,110,92"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,86,92"
                 Background="{StaticResource PanelStrongBrush}" BorderBrush="{StaticResource StrokeStrongBrush}"
                 BorderThickness="1" CornerRadius="14" Padding="14,12,14,10">
             <Border.Effect>
@@ -216,6 +212,15 @@
                 </StackPanel>
                 <TextBlock x:Name="StyleHint" FontSize="11" Foreground="#6B7280" TextWrapping="Wrap"
                            Text="中：毛笔笔锋，中文手写最自然；中/英：硬笔尖，速度自动分慢/中/快三档改粗细，中英混排都自然。" />
+                <Border Height="1" Background="{StaticResource StrokeBrush}" Margin="0,12,0,2" />
+                <Button x:Name="BtnSavePng" Style="{StaticResource ToolButton}" Click="Save_Click"
+                        HorizontalAlignment="Left" Padding="8,6" FontSize="12" ToolTip="把当前页笔迹与底图导出成 PNG">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="{StaticResource IconExport}" Style="{StaticResource ToolIcon}" Width="12" Height="12" />
+                        <TextBlock Text="保存本页为 PNG" Margin="8,0,0,0" Foreground="{StaticResource TextBrush}"
+                                   FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <!-- 现场诊断用：确认“中/英”到底跑的是位图笔刷还是退回矢量轮廓 -->
                 <TextBlock x:Name="EngineText" FontSize="11" Foreground="#9CA3AF" Margin="0,8,0,0"
                            TextWrapping="Wrap" Text="" />

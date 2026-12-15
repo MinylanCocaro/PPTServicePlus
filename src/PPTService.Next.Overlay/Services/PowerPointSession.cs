@@ -262,56 +262,153 @@ namespace PPTService.Next.Overlay.Services
             }
         }
 
-        public void Next()
+        /// <summary>
+        /// 取当前有效的放映窗口。ShowWindow 是放映开始时缓存的 COM 对象，
+        /// PowerPoint 忙、放映窗口重建或从暂停恢复时它会短暂失效，
+        /// 这时直接调用会抛异常被吞掉，表现就是“点一下没反应，点第二下才好”。
+        /// 这里先探一下缓存对象，失效就从 SlideShowWindows 重新取一个并更新缓存。
+        /// </summary>
+        private PowerPoint.SlideShowWindow LiveShowWindow()
         {
+            PowerPoint.SlideShowWindow window = ShowWindow;
+            if (window != null)
+            {
+                try
+                {
+                    if (window.View.CurrentShowPosition > 0) return window;
+                }
+                catch { }
+            }
+
             try
             {
-                if (ShowWindow == null) return;
-                var view = ShowWindow.View;
-
-                int current = 0;
-                try { current = view.CurrentShowPosition; } catch { }
-                int slideCount = SlideCount;
-
-                // 最后一页：还有没播完的点击动画时，Next 只推进动画；
-                // 没有剩余动画时再调用 Next 会让 PowerPoint 退出放映、回到编辑界面，
-                // 这里直接拦掉（标注/总览里的滚轮、滑动很容易误触到这一步）。
-                if (slideCount > 0 && current >= slideCount)
+                if (App != null && App.SlideShowWindows.Count > 0)
                 {
-                    int clickCount = 0;
-                    int clickIndex = 0;
-                    try { clickCount = view.GetClickCount(); } catch { }
-                    try { clickIndex = view.GetClickIndex(); } catch { }
-                    if (clickCount <= 0 || clickIndex >= clickCount) return;
+                    PowerPoint.SlideShowWindow live = App.SlideShowWindows[1];
+                    ShowWindow = live;
+                    return live;
                 }
-
-                view.Next();
             }
-            catch (Exception ex) { Log.Error("下一页失败", ex); }
+            catch { }
+
+            return null;
+        }
+
+        /// <summary>PowerPoint/WPS 忙、调用被拒绝时可以稍后重试的错误码。</summary>
+        private static bool IsRetryable(COMException ex)
+        {
+            uint code = unchecked((uint)ex.HResult);
+            return code == 0x80010001   // RPC_E_CALL_REJECTED
+                || code == 0x8001010A   // RPC_E_SERVERCALL_RETRYLATER
+                || code == 0x80010007   // RPC_E_SERVER_DIED / 忙
+                || code == 0x80010108;  // RPC_E_DISCONNECTED
+        }
+
+        public void Next()
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                PowerPoint.SlideShowWindow window = LiveShowWindow();
+                if (window == null) return;
+
+                try
+                {
+                    var view = window.View;
+
+                    int current = 0;
+                    try { current = view.CurrentShowPosition; } catch { }
+                    int slideCount = SlideCount;
+
+                    // 最后一页：还有没播完的点击动画时，Next 只推进动画；
+                    // 没有剩余动画时再调用 Next 会让 PowerPoint 退出放映、回到编辑界面，
+                    // 这里直接拦掉（标注/总览里的滚轮、滑动很容易误触到这一步）。
+                    if (slideCount > 0 && current >= slideCount)
+                    {
+                        int clickCount = 0;
+                        int clickIndex = 0;
+                        try { clickCount = view.GetClickCount(); } catch { }
+                        try { clickIndex = view.GetClickIndex(); } catch { }
+                        if (clickCount <= 0 || clickIndex >= clickCount)
+                        {
+                            Log.Info($"[nav] Next 忽略：末页且无剩余动画 pos={current} click={clickIndex}/{clickCount}");
+                            return;
+                        }
+                    }
+
+                    int beforePos = current;
+                    int beforeClick = 0;
+                    try { beforeClick = view.GetClickIndex(); } catch { }
+                    view.Next();
+                    int afterPos = 0;
+                    int afterClick = 0;
+                    try { afterPos = view.CurrentShowPosition; } catch { }
+                    try { afterClick = view.GetClickIndex(); } catch { }
+                    Log.Info($"[nav] Next pos {beforePos}->{afterPos} click {beforeClick}->{afterClick}");
+                    return;
+                }
+                catch (COMException ex)
+                {
+                    if (!IsRetryable(ex) || attempt == 2) { Log.Error("下一页失败", ex); return; }
+                    // 覆盖层在 UI 线程上跑，这里只做很短的等待，避免界面卡顿。
+                    System.Threading.Thread.Sleep(60);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("下一页失败", ex);
+                    return;
+                }
+            }
         }
 
         public void Previous()
         {
-            try
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                if (ShowWindow == null) return;
-                var view = ShowWindow.View;
+                PowerPoint.SlideShowWindow window = LiveShowWindow();
+                if (window == null) return;
 
-                int current = 0;
-                try { current = view.CurrentShowPosition; } catch { }
-
-                // 第一页且没有可回退的动画步骤时不再调用 Previous，
-                // 避免个别版本在这里做出意外行为。
-                if (current <= 1)
+                try
                 {
-                    int clickIndex = 0;
-                    try { clickIndex = view.GetClickIndex(); } catch { }
-                    if (clickIndex <= 0) return;
-                }
+                    var view = window.View;
 
-                view.Previous();
+                    int current = 0;
+                    try { current = view.CurrentShowPosition; } catch { }
+
+                    // 第一页且没有可回退的动画步骤时不再调用 Previous，
+                    // 避免个别版本在这里做出意外行为。
+                    if (current <= 1)
+                    {
+                        int clickIndex = 0;
+                        try { clickIndex = view.GetClickIndex(); } catch { }
+                        if (clickIndex <= 0)
+                        {
+                            Log.Info($"[nav] Previous 忽略：首页且无动画步骤 pos={current} click={clickIndex}");
+                            return;
+                        }
+                    }
+
+                    int beforePos = current;
+                    int beforeClick = 0;
+                    try { beforeClick = view.GetClickIndex(); } catch { }
+                    view.Previous();
+                    int afterPos = 0;
+                    int afterClick = 0;
+                    try { afterPos = view.CurrentShowPosition; } catch { }
+                    try { afterClick = view.GetClickIndex(); } catch { }
+                    Log.Info($"[nav] Previous pos {beforePos}->{afterPos} click {beforeClick}->{afterClick}");
+                    return;
+                }
+                catch (COMException ex)
+                {
+                    if (!IsRetryable(ex) || attempt == 2) { Log.Error("上一页失败", ex); return; }
+                    System.Threading.Thread.Sleep(60);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("上一页失败", ex);
+                    return;
+                }
             }
-            catch (Exception ex) { Log.Error("上一页失败", ex); }
         }
 
         public void Goto(int oneBasedIndex)

@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using PPTService.Next.Overlay.Native;
 
 namespace PPTService.Next.Overlay.UI
@@ -12,6 +13,7 @@ namespace PPTService.Next.Overlay.UI
         protected RECT ShowBounds;
         protected bool AllowActivate;
         private bool _fullScreen;
+        private DispatcherTimer _topmostTimer;
 
         /// <summary>是否需要置顶。防误触覆盖层要插到放映窗口正上方而不是置顶，
         /// 保证同为置顶的工具条/翻页按钮始终压在它上面。</summary>
@@ -59,6 +61,35 @@ namespace PPTService.Next.Overlay.UI
                 {
                     try { Activate(); } catch { }
                 }
+                StartTopmostKeepAlive();
+            };
+        }
+
+        /// <summary>
+        /// 置顶保持。PowerPoint / WPS 的放映窗口本身就是置顶窗口，它每次被激活、
+        /// 每次切页都会把自己的窗口提到置顶组最前面，把工具条和翻页胶囊压到下面；
+        /// 而覆盖层带 WS_EX_NOACTIVATE，点击不会把它重新提起来。结果就是第一下
+        /// 点在了放映窗口上、第二下才落到按钮上——看起来像“要点两次”。
+        /// 这里定时把窗口重新提到置顶组最前（不带 SWP_SHOWWINDOW，不会引起重绘）。
+        /// </summary>
+        private void StartTopmostKeepAlive()
+        {
+            if (!UseTopmost || _topmostTimer != null) return;
+
+            _topmostTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(800)
+            };
+            _topmostTimer.Tick += (s, e) =>
+            {
+                try { Win32.SetTopmost(Hwnd); }
+                catch { }
+            };
+            _topmostTimer.Start();
+
+            Closed += (s, e) =>
+            {
+                if (_topmostTimer != null) _topmostTimer.Stop();
             };
         }
 
