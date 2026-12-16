@@ -262,6 +262,11 @@ namespace PPTService.Next.Overlay.UI
             _escGrace = false;
             UnhookKeyboardNow();
             ReleaseRightClickGuard();
+
+            // 预热出来的内容窗口从不 Show，只能在这里显式关闭：
+            // 否则它们注册的鼠标钩子回调（翻页命中）会随着每次打开批注越积越多。
+            try { if (_ink != null) { _ink.Close(); _ink = null; } } catch { }
+            try { if (_overview != null) { _overview.Close(); _overview = null; } } catch { }
         }
 
         // 键盘钩子 ---------------------------------------------------------

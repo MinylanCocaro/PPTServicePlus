@@ -102,6 +102,9 @@ namespace PPTService.Next.Overlay.UI
             {
                 if (WidthOpen) PlaceWidthPanel();
             };
+
+            // 翻页按钮走应用级鼠标钩子：窗口被放映窗口压在下面时也能收到这一下。
+            InputHook.LeftDown += TryTurnAt;
             // 粗细滑杆不走 Thumb 拖动：弹层是独立窗口，鼠标捕获不可靠，
             // 直接在外层面板上跟踪按下/移动/抬起。
             WidthPanel.AddHandler(PreviewMouseMoveEvent,
@@ -1807,42 +1810,31 @@ namespace PPTService.Next.Overlay.UI
         }
 
         /// <summary>
-        /// 兜底翻页：鼠标捕获（画布/滑杆）没释放时，点击会被直接送到捕获元素，
-        /// 翻页按钮收不到这一下，表现就是“先点了别处，再点翻页要两次”。
-        /// RootLayer 的 Preview 事件一定能收到，这里用 Mouse.DirectlyOver
-        /// （按指针实际位置命中，不受捕获影响）判断是不是点在翻页按钮上，是就直接翻。
+        /// 翻页按钮的点击由应用级鼠标钩子按屏幕矩形判定：
+        /// 覆盖层是不激活的置顶窗口，放映窗口重新置顶的瞬间我们的窗口会被压在下面，
+        /// 这一下会被放映窗口吃掉（点两次才生效）。钩子在任何窗口收到消息之前就能
+        /// 看到坐标，命中按钮就自己翻页并吞掉这条左键按下。
         /// </summary>
-        private bool TurnPageFromPointer()
+        private bool TryTurnAt(int x, int y)
         {
-            var dep = Mouse.DirectlyOver as DependencyObject;
-            while (dep != null)
+            if (!RootLayer.IsVisible) return false;
+            if (ZOrderGuard.Frozen) return false;
+
+            int delta = 0;
+            if (PageNavWindow.HitTest(NavPrevLeft, x, y) || PageNavWindow.HitTest(NavPrevRight, x, y)) delta = -1;
+            else if (PageNavWindow.HitTest(NavNextLeft, x, y) || PageNavWindow.HitTest(NavNextRight, x, y)) delta = 1;
+            if (delta == 0) return false;
+
+            Dispatcher.BeginInvoke(new Action(() =>
             {
-                var button = dep as Button;
-                if (button != null)
-                {
-                    string tag = button.Tag as string;
-                    if (tag != "nav-prev" && tag != "nav-next") return false;
-
-                    // 捕获还留在画布/滑杆上时先释放，否则后续点击还会被继续吞掉。
-                    if (Mouse.Captured != null) Mouse.Capture(null);
-
-                    TurnPage(tag == "nav-prev" ? -1 : 1, "overlay-preview");
-                    return true;
-                }
-                dep = VisualTreeHelper.GetParent(dep);
-            }
-            return false;
+                ClosePanels();
+                TurnPage(delta, "hook");
+            }), System.Windows.Threading.DispatcherPriority.Input);
+            return true;
         }
 
         private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            // 翻页按钮优先，即使画布/滑杆还握着鼠标捕获也不会漏掉这一下。
-            bool navHit = TurnPageFromPointer();
-            Log.Info($"[nav] down hit={navHit} captured={(Mouse.Captured == null ? "none" : Mouse.Captured.GetType().Name)}" +
-                     $" over={(Mouse.DirectlyOver == null ? "none" : Mouse.DirectlyOver.GetType().Name)}" +
-                     $" src={(e.OriginalSource == null ? "none" : e.OriginalSource.GetType().Name)}");
-            if (navHit) return;
-
             bool widthOpen = WidthOpen;
             bool moreOpen = MorePanel.Visibility == Visibility.Visible;
             if (!widthOpen && !moreOpen) return;
@@ -2063,17 +2055,20 @@ namespace PPTService.Next.Overlay.UI
             SaveCurrentPage();
         }
 
-        // 翻页按钮在按下时就响应（MouseDown），随后的 Click 由 300ms 去重吃掉：
-        // 以前只挂 Click，鼠标抬起时如果焦点/层级刚好变化，这一下就丢了，表现是“要点两下”。
-        private DateTime _lastPageTurnAt = DateTime.MinValue;
+        // 翻页：鼠标点击由全局钩子按屏幕矩形命中（见 TryTurnAt）。
+        // WPF 仍可能为同一次物理点击补发 Click（触摸提升、钩子链上更靠前的钩子先放行），
+        // 钩子护栏生效时必须让开，否则一次点击翻两页。键盘走 TurnPage，不受护栏影响。
+        private void Prev_Click(object sender, RoutedEventArgs e)
+        {
+            if (InputHook.ShouldIgnoreUiClick()) return;
+            TurnPage(-1, "click");
+        }
 
-        private void Prev_Press(object sender, MouseButtonEventArgs e) { TurnPage(-1, "press"); }
-
-        private void Next_Press(object sender, MouseButtonEventArgs e) { TurnPage(1, "press"); }
-
-        private void Prev_Click(object sender, RoutedEventArgs e) { TurnPage(-1, "click"); }
-
-        private void Next_Click(object sender, RoutedEventArgs e) { TurnPage(1, "click"); }
+        private void Next_Click(object sender, RoutedEventArgs e)
+        {
+            if (InputHook.ShouldIgnoreUiClick()) return;
+            TurnPage(1, "click");
+        }
 
         /// <summary>
         /// 走 PowerPoint 原生翻页语义：页内还有动画时，第一下推进动画，动画走完才换页。
@@ -2081,12 +2076,6 @@ namespace PPTService.Next.Overlay.UI
         /// </summary>
         private void TurnPage(int delta, string from)
         {
-            if ((DateTime.UtcNow - _lastPageTurnAt).TotalMilliseconds < 300)
-            {
-                Log.Info($"[nav] TurnPage {delta} 去重忽略 ({from})");
-                return;
-            }
-            _lastPageTurnAt = DateTime.UtcNow;
             Log.Info($"[nav] TurnPage {delta} ({from})");
 
             if (delta < 0) _session.Previous();
@@ -2210,6 +2199,7 @@ namespace PPTService.Next.Overlay.UI
 
         private void OnClosed(object sender, EventArgs e)
         {
+            InputHook.LeftDown -= TryTurnAt;
             StopFrameSampling();
             StopStraightenWatch();
             if (_reloadTimer != null) _reloadTimer.Stop();
@@ -2260,8 +2250,8 @@ namespace PPTService.Next.Overlay.UI
                 return;
             }
 
-            if (vk == 0x22 || vk == 0x27 || vk == 0x20 || vk == 0x0D) Next_Click(this, null);
-            else if (vk == 0x21 || vk == 0x25 || vk == 0x08) Prev_Click(this, null);
+            if (vk == 0x22 || vk == 0x27 || vk == 0x20 || vk == 0x0D) TurnPage(1, "key");
+            else if (vk == 0x21 || vk == 0x25 || vk == 0x08) TurnPage(-1, "key");
         }
 
         private static string SafeName(string name)

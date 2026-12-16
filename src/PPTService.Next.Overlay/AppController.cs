@@ -29,6 +29,7 @@ namespace PPTService.Next.Overlay
         private int _missingShow;
         private DateTime _lastTopFixLog = DateTime.MinValue;
         private DateTime _lastTopFix = DateTime.MinValue;
+        private DateTime _lastHookRenew = DateTime.MinValue;
         private Native.Win32.WinEventDelegate _foregroundProc;
         private IntPtr _foregroundHook;
 
@@ -133,6 +134,7 @@ namespace PPTService.Next.Overlay
 
             // 覆盖层（标注/总览/白板）打开时，不再向 PowerPoint 发起 COM 查询：
             // 覆盖层盖住放映窗口后调用 COM 会概率性让 PowerPoint 弹回编辑界面。
+            MaintainInputHook();
             bool stageOpen = _stage != null && _stage.IsVisible;
             IntPtr showHwnd = _session.ShowHwnd;
 
@@ -227,6 +229,19 @@ namespace PPTService.Next.Overlay
                 Log.Info("放映窗口已消失，清理界面");
                 LeaveShow();
             }
+        }
+
+        /// <summary>
+        /// 放映期间定期给翻页用的低级鼠标钩子做自愈。
+        /// 该钩子的回调跑在 UI 线程上，UI 线程被 PowerPoint COM 卡住超过系统阈值时，
+        /// Windows 会静默卸载钩子（没有任何通知）。不重装的话，翻页会悄悄退化成
+        /// “第一下没反应、点两下才行”，而且日志里完全看不出来。
+        /// </summary>
+        private void MaintainInputHook()
+        {
+            if (DateTime.UtcNow - _lastHookRenew < TimeSpan.FromSeconds(4)) return;
+            _lastHookRenew = DateTime.UtcNow;
+            Native.InputHook.Renew();
         }
 
         /// <summary>
@@ -410,6 +425,10 @@ namespace PPTService.Next.Overlay
                 // 放映窗口固定为 topmost，编辑窗口无法再盖住它（其自身不是 topmost）。
                 Native.Win32.SetTopmost(_session.ShowHwnd);
 
+                // 翻页按钮靠应用级鼠标钩子命中（窗口被放映窗口压住时也能收到这一下）。
+                // 先装钩子再建界面：界面的命中判定依赖钩子已经就位。
+                Native.InputHook.Ensure();
+
                 if (_toolbar != null)
                 {
                     ToolbarWindow old = _toolbar;
@@ -432,6 +451,7 @@ namespace PPTService.Next.Overlay
                 toolbar.RefreshPosition();
                 toolbar.UpdatePage();
                 EnsurePageNav();
+
                 UpdateGuard();
                 SchedulePreload();
                 Log.Info("进入放映，显示工具条");
@@ -463,6 +483,7 @@ namespace PPTService.Next.Overlay
             if (_guardTrayItem != null) _guardTrayItem.Checked = false;
 
             if (_session != null) _session.EndShow();
+            Native.InputHook.Release();
             Log.Info("放映结束，隐藏工具条");
         }
 
@@ -1010,6 +1031,7 @@ namespace PPTService.Next.Overlay
 
             // 退出前务必关闭防误触覆盖层并卸载鼠标钩子，不残留任何状态。
             CloseGuard();
+            Native.InputHook.Release();
 
             _showTimer.Stop();
 

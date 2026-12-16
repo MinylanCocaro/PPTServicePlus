@@ -25,6 +25,11 @@ namespace PPTService.Next.Overlay.UI
             _session = session;
             _side = side;
             AttachTo(session.ShowHwnd, session.Bounds, false);
+
+            // 应用级鼠标钩子按屏幕坐标判定点击，不再依赖窗口是否被放映窗口盖住。
+            InputHook.LeftDown += TryTurnAt;
+            Closed += (s, e) => InputHook.LeftDown -= TryTurnAt;
+
             RefreshPage();
         }
 
@@ -85,38 +90,66 @@ namespace PPTService.Next.Overlay.UI
             catch { }
         }
 
-        // 与工具条翻页一致：按下即响应，Click 由 300ms 去重吃掉，避免“要点两下”。
-        private DateTime _lastTurnAt = DateTime.MinValue;
-
-        /// <summary>
-        /// 鼠标捕获没释放时点击会被送到捕获元素，按钮收不到。
-        /// 窗口级 Preview（隧道起点）一定收得到，用 IsMouseOver（按指针实际位置）
-        /// 判断落在哪个按钮上，先释放捕获再翻页。
-        /// </summary>
-        private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+        // 与工具条翻页一致：点击位置由全局钩子按屏幕矩形判定（不依赖窗口层级），
+        // 钩子吞掉这一下后 WPF 不会再收到 Click，所以不存在“按下+抬起各翻一次”的重复。
+        /// <summary>钩子回调：只做矩形比较，真正的翻页丢回 Dispatcher 执行。</summary>
+        private bool TryTurnAt(int x, int y)
         {
-            bool prev = PrevButton.IsMouseOver;
-            bool next = NextButton.IsMouseOver;
-            if (!prev && !next) return;
+            if (!IsVisible) return false;
+            // 导出图片期间不接管点击：那时前台是保存对话框，翻页也不该响应。
+            if (ZOrderGuard.Frozen) return false;
 
-            if (Mouse.Captured != null) Mouse.Capture(null);
-            Turn(prev ? -1 : 1);
+            int delta = 0;
+            if (HitTest(PrevButton, x, y)) delta = -1;
+            else if (HitTest(NextButton, x, y)) delta = 1;
+            if (delta == 0) return false;
+
+            Dispatcher.BeginInvoke(new Action(() => Turn(delta)), DispatcherPriority.Input);
+            return true;
         }
 
-        private void Prev_Press(object sender, MouseButtonEventArgs e) { Turn(-1); }
+        /// <summary>
+        /// 屏幕物理像素命中判定。两个角点都走 PointToScreen：
+        /// 这一步同时包含 DPI 换算和祖先变换（工具条在 Viewbox 里会被等比缩放），
+        /// 用 ActualWidth 乘 DPI 会在缩放过的工具条上算大一圈，压到旁边的按钮。
+        /// </summary>
+        internal static bool HitTest(FrameworkElement element, int x, int y)
+        {
+            try
+            {
+                if (element == null || !element.IsVisible || !element.IsEnabled) return false;
+                if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return false;
 
-        private void Next_Press(object sender, MouseButtonEventArgs e) { Turn(1); }
+                Point p0 = element.PointToScreen(new Point(0, 0));
+                Point p1 = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+                double left = Math.Min(p0.X, p1.X);
+                double top = Math.Min(p0.Y, p1.Y);
+                double right = Math.Max(p0.X, p1.X);
+                double bottom = Math.Max(p0.Y, p1.Y);
+                if (right - left < 1 || bottom - top < 1) return false;
 
-        private void Prev_Click(object sender, RoutedEventArgs e) { Turn(-1); }
+                return x >= left && x < right && y >= top && y < bottom;
+            }
+            catch { return false; }
+        }
 
-        private void Next_Click(object sender, RoutedEventArgs e) { Turn(1); }
+        // 鼠标点击正常由钩子发起翻页；WPF 仍然可能为同一次物理点击补发 Click
+        // （触摸提升、钩子链上更靠前的钩子先放行等），这里必须让开，否则一次点击翻两页。
+        private void Prev_Click(object sender, RoutedEventArgs e)
+        {
+            if (InputHook.ShouldIgnoreUiClick()) return;
+            Turn(-1);
+        }
+
+        private void Next_Click(object sender, RoutedEventArgs e)
+        {
+            if (InputHook.ShouldIgnoreUiClick()) return;
+            Turn(1);
+        }
 
         /// <summary>走 PowerPoint 原生语义（页内动画优先），这里只保证这一下不丢。</summary>
         private void Turn(int delta)
         {
-            if ((DateTime.UtcNow - _lastTurnAt).TotalMilliseconds < 300) return;
-            _lastTurnAt = DateTime.UtcNow;
-
             if (delta < 0) _session.Previous();
             else _session.Next();
             ScheduleRefresh();

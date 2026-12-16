@@ -309,7 +309,14 @@ namespace PPTService.Next.Overlay.Services
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 PowerPoint.SlideShowWindow window = LiveShowWindow();
-                if (window == null) return;
+                if (window == null)
+                {
+                    // 放映窗口查询偶尔会被 PowerPoint 忙时打断，这里不能直接吞掉这次点击：
+                    // 短等重试，真结束了才放弃。否则表现就是“第一下没反应，点第二下才翻”。
+                    if (attempt == 2) return;
+                    System.Threading.Thread.Sleep(50);
+                    continue;
+                }
 
                 try
                 {
@@ -365,7 +372,12 @@ namespace PPTService.Next.Overlay.Services
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 PowerPoint.SlideShowWindow window = LiveShowWindow();
-                if (window == null) return;
+                if (window == null)
+                {
+                    if (attempt == 2) return;
+                    System.Threading.Thread.Sleep(50);
+                    continue;
+                }
 
                 try
                 {

@@ -131,8 +131,36 @@ namespace PPTService.Next.Overlay.UI
                 if (!AllowActivate) ex |= Win32.WS_EX_NOACTIVATE;
                 Win32.SetWindowLong(handle, Win32.GWL_EXSTYLE, ex);
                 if (UseTopmost) Win32.SetTopmost(handle);
+
+                HwndSource source = HwndSource.FromHwnd(handle);
+                if (source != null) source.AddHook(OnOverlayMessage);
             }
             catch { }
+        }
+
+        private const int WM_MOUSEACTIVATE = 0x0021;
+        private const int MA_NOACTIVATE = 3;
+
+        /// <summary>
+        /// 点击落到我们窗口上时立刻把自己提回置顶组最前，但不激活。
+        /// WS_EX_NOACTIVATE 的窗口点击不会被系统抬起，而放映窗口每次被点都会自己抬到前面，
+        /// 不补这一下，下一次点击又会落进放映窗口——这就是“要点两次”的循环。
+        /// 其余消息一律放行。
+        /// </summary>
+        private IntPtr OnOverlayMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg != WM_MOUSEACTIVATE) return IntPtr.Zero;
+
+            if (!ZOrderGuard.Frozen)
+            {
+                try { if (UseTopmost) Win32.SetTopmost(hwnd); } catch { }
+            }
+            if (!AllowActivate)
+            {
+                handled = true;
+                return new IntPtr(MA_NOACTIVATE);
+            }
+            return IntPtr.Zero;
         }
 
         protected void Place(double left, double top, double width, double height)
